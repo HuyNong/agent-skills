@@ -5,7 +5,7 @@ compatibility: Requires the Paseo CLI and daemon with worktree-capable agents.
 license: MIT
 metadata:
   author: HuyNong
-  version: "2.3.0"
+  version: "2.4.0"
 ---
 
 # Plan Fleet
@@ -131,10 +131,31 @@ Knob rules:
 
 The matrix is a proposal, not a plan — the owner edits cells or approves it wholesale, then §3 runs. A plan added mid-run gets its own matrix row before spawning.
 
+## Multi-host execution — remote execution hosts
+
+Heavy lanes (cooks, verifiers) can be placed on a remote execution host (e.g. a cloud VM) while the coordinator stays on the local machine. Placement is a per-workspace/per-agent dispatch decision via the `serverId` parameter (`list_hosts` to discover). Everything else in this skill is host-agnostic — the gates, prompts, and verification protocol are identical.
+
+### Host placement policy — dispatch-time gate
+
+Check host availability (`list_hosts` / `paseo host ls`) before dispatching any wave, and apply these rules exactly:
+
+1. **No execution host registered** → run everything locally, silently. This is the backward-compatible default shape — no need to ask.
+2. **Host registered but OFFLINE at dispatch time** → STOP and ask the owner: start the host, or fall back to local? **Never fall back silently** — silent fallback is how the local machine gets overloaded without anyone knowing why. Present the trade-off with the question (e.g. "~1 min boot, agents come online by themselves" vs. "local resource rules serialize heavy lanes, wave takes much longer, local machine loaded for hours"). **No reply = hold.** Silence is never consent for the resource-heavy option.
+3. **Host dies MID-WAVE** → **NEVER fall back to local.** Work-in-progress lives in worktrees on that host's disk; re-dispatching locally forks state into two divergent copies — the hardest kind of corruption to untangle. Pause the affected lanes and report. Remote work survives a stop/start cycle (persistent disk; sessions resumable when the provider supports session persistence) — resume when the host returns, then assess on-disk state before continuing.
+4. **Uptime-aware dispatch** — cost-guardrailed hosts often carry a hard run ceiling (e.g. cloud `maxRunDuration`). Don't dispatch a multi-hour wave onto a host already near its ceiling; either confirm the ceiling with the owner or wait for a fresh boot.
+
+### Cross-host operational facts (hard-won — do not relearn)
+
+- **`worktreeSlug` is required for cross-host worktree creation.** `create_workspace { isolation: "worktree", serverId, ... }` without an explicit `worktreeSlug` fails with a cryptic validation error (`expected string, received undefined` on a path field). Always pass one.
+- **`archive_workspace` has no `serverId` parameter** — it operates only on the local daemon. Cleanup on a remote host (archive workspace, delete merged branches, prune worktrees) must run through an agent ON that host executing `paseo workspace archive <id>` / git CLI locally. A tiny utility agent per host is the cheap pattern.
+- **Queued messages survive `closed` status.** If `send_agent_prompt` returns `deliveryStatus: "queued"`, the message WILL be delivered when the agent's session revives — even if the agent shows `closed` right now. **Never spawn a replacement agent while a delivery is still queued**: the original can execute at any time, and two agents writing the same system state is a real incident (observed in production). Confirm non-delivery, or interrupt to recall, before replacing.
+- **Guardrailed hosts may stop themselves — that's a feature.** Idle-stop daemons count RUNNING agents as busy; a finished wave means zero running agents, so the host stops itself and costs nothing. Corollary: the host vanishing when the fleet is done is expected, not a failure.
+- **Verify a host once before trusting it with a wave.** Paseo-spawned agents run non-login shells — version-manager shims (mise/pyenv/proto) wired only into shell rc files are invisible to them. Probe: toolchain resolution in the agent's own shell, docker access without sudo, git identity, project registration on the remote daemon. One end-to-end probe lane (cross-host worktree → compile a package → commit → cleanup) is worth more than any inventory.
+
 ## 3. Spawn (per ready plan)
 
 1. **Idempotent check first** — `list_workspaces` + `git branch -a`: if a workspace or branch already exists for this slug, resume it instead of creating a duplicate.
-2. `create_workspace { isolation: "worktree", mode: "branch-off", branchName: "<type>/<slug>", baseBranch: "origin/main", title: "cook: <slug>" }` — branch naming follows `metadataGeneration.branchName` or the plan's declared branch field.
+2. `create_workspace { isolation: "worktree", mode: "branch-off", branchName: "<type>/<slug>", baseBranch: "origin/main", title: "cook: <slug>" }` — branch naming follows `metadataGeneration.branchName` or the plan's declared branch field. **Remote placement**: add the execution host's `serverId` AND an explicit `worktreeSlug` (required cross-host — see Multi-host execution). Pass the same `serverId` on the `create_agent` call in step 5 as well.
 3. **Verify setup finished, not just started** — the worktree setup script may copy gitignored dirs (`plans/`) and install deps asynchronously. Confirm the plan dir exists AND its content matches the source (check a recently-edited file or a marker like `Red Team Review`) before spawning the agent.
    - If the plan dir is missing/incomplete: top up ONLY that one dir. **Never `rm` or bulk re-copy `plans/`** — the setup script owns it and may still be writing.
 4. `list_profiles` → materialize the chosen profile into `create_agent`'s `provider`/`settings`.
@@ -242,7 +263,7 @@ Rules for both modes:
 
 1. **Verify merge yourself**: `git fetch origin main && git log origin/main --oneline` — find the merge/squash commit. Don't trust agent claims.
 2. **Sync durable state**: archiving the workspace runs the teardown script which rsyncs `plans/` + `docs/superpowers/` back to the source checkout. For an earlier sync, run the project's `sync-plans` script from `paseo.json` (or rsync the plan dir back manually). `plans/` is gitignored — unsynced status updates die in the worktree.
-3. **Archive the workspace** only after merge verification — an archived unmerged worktree forces a `checkout-branch` recovery.
+3. **Archive the workspace** only after merge verification — an archived unmerged worktree forces a `checkout-branch` recovery. **Remote workspaces**: `archive_workspace` has no `serverId` — cleanup runs through a utility agent on the owning host (see Multi-host execution), including merged-branch deletion in the remote checkout.
 4. **Aggregate follow-ups**: collect all agents' production-watch/runbook/doc-debt items into one fleet follow-up list for the owner.
 5. Update the fleet board.
 
