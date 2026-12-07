@@ -5,7 +5,7 @@ compatibility: Requires the Paseo CLI and daemon with worktree-capable agents.
 license: MIT
 metadata:
   author: HuyNong
-  version: "1.0.0"
+  version: "2.3.0"
 ---
 
 # Plan Fleet
