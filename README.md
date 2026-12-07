@@ -1,6 +1,6 @@
 # PR workflow skills
 
-Four portable [Agent Skills](https://agentskills.io) for pull-request workflows on GitHub. Each skill includes its own instructions, resources and MIT license and can be installed independently.
+Portable [Agent Skills](https://agentskills.io) for pull-request workflows on GitHub and multi-agent orchestration with Paseo. Each skill includes its own instructions, resources and MIT license and can be installed independently.
 
 This independent project is not affiliated with, sponsored by, or endorsed by GitHub. GitHub is a trademark of GitHub, Inc.
 
@@ -10,6 +10,7 @@ This independent project is not affiliated with, sponsored by, or endorsed by Gi
 | `pr-review-publish` | Publish existing review findings as one summary and anchored inline comments. |
 | `pr-review-respond` | Verify feedback, automatically choose its thread or diff anchor, and draft a reply for posting confirmation. Apply/commit fixes and resolve verified original threads when explicitly authorized. |
 | `pr-review-verify-fixes` | Verify the complete selected review, assess CI/approval/mergeability read-only, and draft or publish an authorized follow-up. |
+| `paseo-plan-fleet` | Run a multi-plan rollout end-to-end: forge plans, execute as a fleet of Paseo worktree cook agents with sign-off gates, independent verification, ship policy, and merge verification. |
 
 Use your normal code-review workflow to produce new findings. Publishing findings, responding to a reviewer and checking later fixes are separate intents.
 
