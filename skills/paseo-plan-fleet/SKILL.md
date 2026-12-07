@@ -1,0 +1,277 @@
+---
+name: paseo-plan-fleet
+description: Run a multi-plan rollout end-to-end — optionally forging plans first (brainstorm → decompose → author → validate → red-team, in-session subagents, no worktrees), then executing them as a fleet of Paseo worktree cook agents with sign-off gates, independent verification, ship policy, merge verification, and plan-state sync-back. Use when the user wants to cook/run plans in parallel workspaces, dispatch plan implementation to paseo agents, manage a multi-plan rollout, or go from an intent all the way to merged PRs.
+compatibility: Requires the Paseo CLI and daemon with worktree-capable agents.
+license: MIT
+metadata:
+  author: HuyNong
+  version: "1.0.0"
+---
+
+# Plan Fleet
+
+The invoking session is the **fleet coordinator**. Two stages, one seamless run:
+
+- **Forge** (optional front stage, in-session subagents, no worktrees): intent → brainstorm → decompose → author → validate → red-team → adjudicated plans on disk.
+- **Fleet** (worktrees): preflight → launch matrix → cook → gates → verify → ship → owner merges → close-out.
+
+Unit of work: **1 plan = 1 worktree = 1 branch = 1 cook agent = 1 verifier = at most 1 PR.**
+
+Do NOT use for: a single small plan with no gates (cook in-session or `ak:vibe`); headless multi-runtime jobs (`ak:orchestrate`); authoring one standalone plan with no execution intent (`ak:plan` alone).
+
+## Inputs
+
+Entry modes:
+
+- `fleet plans/<slug>…` — plans already exist → start at §1.
+- `fleet --forge "<intent>"` — run §0 Forge first, continue seamlessly into §1→§8.
+- `fleet --forge-only "<intent>"` — stop after red-team + validate (plans for a later run).
+- `--no-redteam` — skip §0.5–0.7 (owner's call; red-team is on by default for a reason).
+
+Knobs (fleet stage):
+- **`--ship`** per plan — unlock push + PR + babysit. **Default: commits-only.** Without it the agent must not push.
+- **`--gate relay`** — coordinator collects and relays owner decisions. **Default: owner-direct** (owner chats with the agent inside its workspace; coordinator only tracks reports).
+- **`--profile <name-or-provider/model>`** per plan — the cook runtime: a named profile (preferred — it carries tuned `settings`) or a bare `provider/model` such as `devin/swe-2-high`, `claude/opus`, `codex/gpt-5.4` (materialize via `inspect_provider`, never guess IDs). **Default: the strongest available Devin profile** (e.g. `devin-bypass`). Risky/irreversible plans → supervised.
+- **Fleet slug** (optional) — short program name used for agent labels and the status board.
+- **`--verify-profile <name-or-provider/model>`** (optional) — same forms for the verifier. **Default: Devin** (same as cook). Choose a different-family profile deliberately when you want adversarial distance — it's a trade-off, not the default.
+
+### Choosing agents
+
+- The cook agent is **always a fresh zero-context agent** — it never "is" whoever wrote the plan. Plan files + prompt template are the entire handoff contract; authorship is irrelevant by design.
+- Pick profiles per plan: strongest for hairy plans, cheaper for mechanical ones, **supervised for risky/irreversible** plans.
+- Prefer a **different model family between planner and cook** on subtle/adversarial plans — same-family shares blind spots (mirrors ak-orchestrate's arbiter rule).
+- Cook and verifier both **default to the strongest Devin profile**. A different-family verifier catches correlated errors better — opt into it via `--verify-profile`, don't let it happen by accident.
+- Bare `provider/model` loses tuned settings (`modeId`, `thinkingOptionId`, features like Codex `fast_mode`) — prefer the named profile when one exists for that provider.
+- Providers differ on permission modes and on which repo skills they discover — the cook prompt treats plan files as the authority regardless, so runtime choice can't weaken the contract.
+- Want the plan's *authoring* agent to continue in a worktree instead? That's `paseo-handoff` + a workspace, not this skill.
+- Want a specific *already-running* agent to take over? That's the RESUME path in §3 — never spawn a duplicate for an existing workspace.
+
+## 0. Forge — in-session subagents, no worktrees
+
+Runs in the coordinator's own session via `run_subagent`. Nothing pushes, no Paseo workspaces — the only durable output is `plans/<slug>/` dirs in the source checkout.
+
+### 0.1 Intake — lock the outcome
+
+- Capture desired outcome, constraints, non-goals, acceptance criteria (use `ak:brainstorm` when installed). Vague intent → interview the owner; never author plans on fuzzy scope.
+- A forge may conclude **no plans needed** — report and stop; that's a valid result.
+
+### 0.2 Decompose — plan boundaries
+
+- Split the outcome into plan units: coherent scope, independently shippable, **decomposed along file-ownership lines** — two plans sharing hot files is tomorrow's merge conflict.
+- Mark `blockedBy` edges here, not later.
+- **Scope gate**: present the boundary table (slug | scope | files touched | depends-on) — owner confirms plan count + boundaries before any authoring. This is the cheapest place to kill a bad split.
+
+### 0.3 Author — one plan dir per unit
+
+- Author `plans/<slug>/plan.md` + `phase-NN-*.md` per repo conventions (`ak:plan` when installed; slug `YYMMDD-HHMM-<kebab>`).
+- May run as parallel author-subagents — each owns exactly one plan dir (disjoint files → safe).
+- Phase files carry context, requirements, files, steps, validation, risk, rollback — the future cook agent gets zero other context, so the plan must be self-contained.
+
+### 0.4 Validate
+
+- `ak plan validate plans/<slug>` per dir — structural gate before spending any review effort.
+
+### 0.5 Red-team — parallel adversarial review
+
+- One read-focused subagent per plan (`subagent_explore` or a strong reviewer profile), background-parallel.
+- Stance is adversarial, not editorial: hunt premise failures, wrong counts, dead code assumed live, missing blast radius, unsafe defaults, wire-contract drift. Every finding cites verified `file:line` — vibe findings get discarded.
+- Output to `plans/<slug>/reports/redteam-<date>.md` + a severity-ranked reply.
+
+### 0.6 Adjudicate — owner decides dispositions
+
+- Coordinator presents findings + recommended dispositions (accept / modify / reject per item, severity-ranked) — same compute→propose→confirm pattern as the launch matrix.
+- Owner confirms wholesale or per-item. Rejected findings get a one-line reason recorded.
+
+### 0.7 Apply + re-validate
+
+- One apply-subagent per plan (write access; disjoint plan dirs) implements accepted findings surgically and appends the `## Red Team Review` table to `plan.md` — the cook prompt treats it as binding.
+- Re-run `ak plan validate` — must pass before the plan enters the launch matrix.
+- **Premise-fatal finding** (plan built on a wrong assumption) → back to §0.2 for that unit, or drop it. Don't patch a rotten plan.
+
+**Forge → fleet seam**: surviving plans are validated + red-teamed, so §1 preconditions hold by construction. The launch matrix still computes — and still needs owner confirmation — before any workspace spawns.
+
+## 1. Preconditions
+
+Refuse to spawn until all hold:
+
+1. Each plan passes `ak plan validate plans/<slug>` (or the repo's equivalent).
+2. Read `paseo.json` at the repo root. Extract `scripts` (checks, sync-plans), `worktree.setup`/`teardown`, and `metadataGeneration` conventions — they parameterize everything below. If absent, ask the owner for the equivalents (check command, sync command, branch/commit/PR conventions).
+3. Read each plan's `## Red Team Review` (if present) and extract the 2–4 most critical corrections — they go verbatim into the cook prompt.
+4. Build the fleet status board and present launch order to the owner.
+
+## 2. Preflight scan (once per program)
+
+1. **File-overlap scan** — collect "Related Code Files"/file lists from every phase file of every plan, intersect across plans. Overlaps → warn the owner AND inject ownership boundaries into both prompts ("files X–Y are owned by plan Z — do not touch"). Owner decides whether to serialize.
+2. **Shared-hotspot files** — files that collide even without plan-level overlap: `go.mod`/`go.sum`, changelogs, docs indexes, workspace manifests, migration sequences. Two plans touching them → declare merge order upfront and arm the rebase protocol (§6).
+3. **External-env parking lot** — scan plans for staging/prod access, secrets, env profiles, seed data, Grafana/baseline windows. Worktrees cannot reach these (gitignored env, no credentials). Enumerate them as owner items at kickoff — never let an agent discover them mid-flight.
+4. **Dependency graph** — see §7.
+5. **Launch matrix** — compute per-plan knobs (below), present to the owner, **wait for confirmation**. Record the confirmed matrix — it IS the authority scope for the run; act inside it, escalate outside it.
+
+### Launch matrix — compute → owner confirms → then spawn
+
+Never spawn on an unconfirmed matrix. Score each plan from evidence in its files:
+
+| Signal | Where found | Raises |
+|---|---|---|
+| Destructive ops (delete pkg/table, rm, migration) | phase steps | irreversibility → supervised profile + commits-only |
+| Contract deltas (proto, GraphQL, HTTP wire, public API) | delta tables, phase steps | breaking surface → commits-only + owner-direct gate |
+| Money/security path (payment, auth, secrets, keys) | file paths, plan goal | risk tier → strongest profile |
+| Shared-hotspot files (go.mod, changelog, shared pkg) | overlap scan | merge conflict → merge order + rebase protocol |
+| Sign-off item count | decision tables in plan | ≥5 → suggest `--gate relay` batch |
+| External-env needs (staging, seeds, baselines) | phase steps | parked owner items; those phases stay gated |
+| Phase count · file count · LOC estimate | plan size | blast radius → profile tier + verifier depth |
+
+Knob rules:
+
+- **irreversible OR contract-delta OR money-path** → strongest profile, **commits-only**, owner-direct gates. Never *recommend* `--ship` for these — the owner must raise it explicitly.
+- **mechanical / small / no delta** → cheaper profile acceptable; `--ship` may be recommended.
+- **≥5 sign-off items or several gated plans** → `--gate relay` batch review.
+- **verifier** → same Devin default as cook; a different-family verifier is a deliberate opt-in (`--verify-profile`), never auto-picked.
+- **overlapping plans** → recommended merge order; serialize only if the owner says so.
+
+The matrix is a proposal, not a plan — the owner edits cells or approves it wholesale, then §3 runs. A plan added mid-run gets its own matrix row before spawning.
+
+## 3. Spawn (per ready plan)
+
+1. **Idempotent check first** — `list_workspaces` + `git branch -a`: if a workspace or branch already exists for this slug, resume it instead of creating a duplicate.
+2. `create_workspace { isolation: "worktree", mode: "branch-off", branchName: "<type>/<slug>", baseBranch: "origin/main", title: "cook: <slug>" }` — branch naming follows `metadataGeneration.branchName` or the plan's declared branch field.
+3. **Verify setup finished, not just started** — the worktree setup script may copy gitignored dirs (`plans/`) and install deps asynchronously. Confirm the plan dir exists AND its content matches the source (check a recently-edited file or a marker like `Red Team Review`) before spawning the agent.
+   - If the plan dir is missing/incomplete: top up ONLY that one dir. **Never `rm` or bulk re-copy `plans/`** — the setup script owns it and may still be writing.
+4. `list_profiles` → materialize the chosen profile into `create_agent`'s `provider`/`settings`.
+5. `create_agent { title: "Cook: <slug>", workspaceId, provider, settings, labels: ["fleet:<program>", "plan:<slug>"], initialPrompt: <template below>, notifyOnFinish: true }`
+   - `notifyOnFinish` stays **true even in owner-direct gate mode** — it is the coordinator's only guaranteed signal.
+6. **Cap 3 concurrent cook agents.** Stagger additional spawns; more parallel worktrees × the check suite = CPU/token contention.
+
+### Cook prompt template
+
+```text
+You are cooking a validated implementation plan in an isolated git worktree.
+
+## Task
+Execute `plans/<slug>/plan.md` — all phases in order, per the phase files.
+
+## Binding context
+- `plan.md`'s `## Red Team Review` section (if present) lists adjudicated findings — binding, not advisory.
+- Critical corrections: <2–4 bullets copied from the findings>
+- File-ownership boundaries: <overlapping files owned by other plans — do not touch; from preflight scan>
+
+## Rules
+- Commit per phase (or coherent change group): conventional commits, lowercase imperative, no trailing period, no AI/tool references.
+- Before each commit run repo checks on affected projects: `bunx moon run <proj>:lint <proj>:test <proj>:build <proj>:format` (format last). If hooks fail on environment issues (missing prek etc.), run the suite manually and commit `--no-verify`; note it in the report.
+- Sign-off gates: at each owner-decision item, write a per-item disposition + your recommendation into the phase file, then STOP and report the sign-off list. Never apply gated changes unapproved.
+- Deviation rule: if evidence contradicts the plan (dead code, wrong counts, premise failure), deviate the minimum needed, record it, report it. A large premise break → stop and escalate instead.
+- Keep `status:` frontmatter and phase checkboxes in the plan files current — they are the durable state of record.
+- Do NOT push, do NOT open PRs, do NOT merge, do NOT force-push or rewrite history.
+<when --ship, replace the previous line with:>
+- Ship policy: when all phases pass checks **and the verifier verdict is PASS or PASS_WITH_CONCERNS**, push the branch and open a PR per repo conventions (paseo.json metadataGeneration.pullRequest + the PR template), referencing the verifier report path in the PR body. Then babysit it with the `pr-review-loop` skill — read `~/.config/devin/skills/pr-review-loop/SKILL.md` if it isn't in your catalog (needs `pr-review-respond`, same dir). Stay in the loop until DONE or BLOCKED and report the PR URL + the loop's completion report. NEVER merge — the owner merges.
+
+## Report
+End each completed turn with: commits (sha + subject), per-phase summary, deviations, sign-off list (if gated), verification results, follow-ups (production watch items, docs debt).
+```
+
+### Verifier prompt template (spawn after cook reports all phases complete)
+
+`create_workspace { mode: "checkout-branch", branch: "<cook branch>" }` — a clean checkout, then `create_agent` with `labels: ["fleet:<program>", "plan:<slug>", "role:verifier"]`:
+
+```text
+You are an independent verifier with zero context. A cook agent claims branch `<branch>` fully implements `plans/<slug>/plan.md`. Run TWO passes.
+
+## Pass 1 — plan adherence
+1. Read plan.md + all phase files (including Red Team Review).
+2. Run the repo check suite on affected projects: `bunx moon run <proj>:lint :test :build :format`.
+3. Adversarial review of `git diff origin/main...HEAD` vs plan intent. Flag: missing scope, silent extra scope, behavior drift the plan didn't authorize, skipped/weakened tests, false claims in the cook report, gated items applied without a recorded disposition.
+
+## Pass 2 — code quality (same diff, reviewed as if the plan didn't exist)
+- Bugs and logic errors, regressions against existing callers, swallowed or ignored errors, nil/race hazards, resource leaks.
+- Security-sensitive changes: secret handling, injection surfaces, authz/tenant checks, unvalidated input.
+- Maintainability the checks can't see: dead code introduced, copy-paste drift, misleading names, missing handling on new error paths.
+- Test quality: do new tests assert behavior or just coverage? Are failure paths exercised?
+
+Verdict PER PASS: PASS / PASS_WITH_CONCERNS / FAIL with per-item evidence (file:line). Do NOT fix anything. Write the report to `plans/<slug>/reports/verify-<date>.md` and return it in your reply.
+```
+
+Verifier FAIL/concerns → coordinator relays findings to the cook agent via `send_agent_prompt` (it has the context to fix), then re-verifies the delta.
+
+## 4. Gate protocol
+
+Default **owner-direct**: the owner opens the workspace in the Paseo UI and decides with the agent directly. The agent must still report the sign-off list + dispositions to the coordinator (notifyOnFinish carries it).
+
+**Relay mode** (`--gate relay` or when the owner asks): coordinator presents the sign-off list, collects verdicts, sends via `send_agent_prompt { agentId, prompt, notifyOnFinish: true }`.
+
+Rules for both modes:
+
+- Gates are **recurring** — a plan may gate phase-03 and phase-05; treat each as a checkpoint, not a one-shot.
+- Verdicts can be **mixed** — approve items 1–8, amend 9, reject 10. Relay per-item verdicts verbatim.
+- Dispositions + owner decisions must be **written into the plan/phase files** — durable state, not chat history.
+- Batch review: when several plans are gated, coordinator may present a consolidated pending-gates board for one review session.
+- Hard adversarial items may optionally route to `paseo-committee` for a recommendation before the owner decides — only when the owner asks.
+- No timeout action on a waiting gate — the agent idles safely; the board shows `awaiting-owner`.
+
+## 5. While cooking
+
+- **Permission requests** surface via notifyOnFinish → relay to the owner; don't resolve them yourself.
+- **BLOCKED / NEEDS_CONTEXT** → change context, scope, or approach. Never re-send the same prompt (mirrors AGENTS.md orchestration rules).
+- **Deviations are expected**: pre-flight file greps undercount blast radius (same-package callers don't match). Compile-required extra files are legitimate; the report must list them.
+- **Premise failure**: a plan built on wrong assumptions (e.g. items turn out dead) → agent re-scopes minimal + reports; coordinator escalates big premise breaks to the owner (possibly a red-team round 2).
+- **Plan amended mid-flight**: plan files are shared mutable state. If the owner edits `plans/` in the source checkout, sync the changed files INTO the worktree (reverse direction) and prompt the agent to re-read — otherwise it cooks a stale plan.
+- **Fences are soft**: "do not push" in a prompt can be exceeded. The real boundaries are the `--ship` flag, the profile choice, and owner-only merge.
+
+## 6. Ship & merge
+
+- **Roles**: the **cook agent** owns the PR — push, PR body (citing the verifier report), CI babysitting, review feedback, rebases. The **verifier** is flag-only — its job ends at verdict + report file. The **coordinator** gates the ship trigger: it relays the verifier's PASS to the cook agent before any push happens. The **owner** merges — always.
+- Ship levels: `commits-only` (default) → `draft PR` → `PR + babysit to green`. `--ship` authorizes the top level; even then, the cook pushes only after the coordinator relays a PASS/PASS_WITH_CONCERNS verdict.
+- When a plan's PR merges while a sibling's PR is open on a hotspot file: notify the affected cook agent — `send_agent_prompt` "origin/main moved: rebase your branch, resolve conflicts preserving your intent, re-run affected checks." The cook agent owns its own rebase (it has the context).
+- Reviewer asks for structural change contradicting the plan → escalate to the owner; evidence-backed rebuttals are the agent's job.
+
+### Babysit loop — cook-owned via `pr-review-loop`
+
+1. The cook agent babysits its own PR in-turn via `pr-review-loop` (skill at `~/.config/devin/skills/pr-review-loop/`; requires `pr-review-respond`, same runtime). Each round is `sleep` + its snapshot script — evaluate → fix → commit → push → reply until checks are green on the current head and no pending feedback. Default knobs; `--baseline=now` only if the owner wants pre-open feedback ignored.
+2. The loop's standing authorization covers per-round fix+push+reply — no per-comment re-approval. Its escalation list becomes coordinator dispatches: LOCKED findings, product/scope calls, merge conflicts, auth failures, unrelated CI red → loop exits **BLOCKED** with evidence.
+3. On `notifyOnFinish`, read the completion report: **DONE** → `ready-for-merge` → report to owner. **BLOCKED / max-rounds idle** → `needs-owner` or re-dispatch with changed scope — never resend the same "babysit" prompt.
+4. **Sibling merge on a hotspot is still coordinator work** — the loop only watches its own PR's head. Dispatch the rebase notice above via `send_agent_prompt`; it interleaves with the running loop.
+5. Commits-only plans skip this stage — no PR, no loop.
+6. The loop already encodes the hard rules: never merge, approve, resolve conversations, or force-push.
+
+## 7. Dependency scheduling
+
+- **blockedBy** → do not spawn until the blocker's merge commit lands on `origin/main`; then branch off fresh main. Read-only phases of a blocked plan (inventory, baseline capture) may run early only if they don't need the blocker's code — ask the owner first.
+- **Stacked branches** (plan B off plan A's unmerged branch): only on explicit owner request — merge-order coupling is fragile.
+- **Partial fleet failure**: if a plan fails verification or is abandoned, halt its dependents; independent siblings continue.
+
+## 8. Close-out (per plan, in this order)
+
+1. **Verify merge yourself**: `git fetch origin main && git log origin/main --oneline` — find the merge/squash commit. Don't trust agent claims.
+2. **Sync durable state**: archiving the workspace runs the teardown script which rsyncs `plans/` + `docs/superpowers/` back to the source checkout. For an earlier sync, run the project's `sync-plans` script from `paseo.json` (or rsync the plan dir back manually). `plans/` is gitignored — unsynced status updates die in the worktree.
+3. **Archive the workspace** only after merge verification — an archived unmerged worktree forces a `checkout-branch` recovery.
+4. **Aggregate follow-ups**: collect all agents' production-watch/runbook/doc-debt items into one fleet follow-up list for the owner.
+5. Update the fleet board.
+
+Concurrent teardowns are safe: the sync uses rsync `-u` (mtime) so a stale copy in worktree A can't overwrite worktree B's newer plan files in the source.
+
+## 9. Rejoin / recovery (coordinator session replaced)
+
+Fleet truth lives outside the coordinator. A new session rebuilds the board:
+
+1. `paseo workspace ls` → live `cook:` workspaces + worktree paths.
+2. `list_agents` (filter `labels: fleet:<program>` or by workspaceId) → agent status.
+3. Per worktree: `git log origin/main..HEAD --oneline` + `git status` → commits, cleanliness.
+4. `gh pr list --state open` → open PRs + check status.
+5. Plan `status:` frontmatter + phase checkboxes → ground truth of progress.
+6. Resume: `send_agent_prompt` to live agents. Dead agent + live branch → `create_workspace { mode: "checkout-branch", branch }` + fresh agent briefed "resume from current state; plan files are the source of truth."
+
+## 10. Gotchas (hard-won)
+
+- **Never copy `plans/` into a worktree by hand** — the setup script owns it; a bulk `cp` can race it, and one stray `rm` destroys other plans' context. Top up single missing dirs only.
+- **Double-check before creating a workspace** — an existing workspace/branch for the slug means resume, not duplicate.
+- **A quiet agent is not a stalled agent** — check `get_agent_status`/`get_agent_activity` before intervening.
+- **`prek`/git hooks break in worktrees** (generated scripts can point at deleted paths) → regenerate hooks from the main checkout, or `--no-verify` + manual suite.
+- **Worktrees lack secrets** (env profiles, seeds envs are gitignored) — external-env work is parked with the owner, period.
+- **Instructions are soft, flags are hard** — don't rely on prompt fences for irreversible actions; use profile choice + `--ship` + owner-only merge.
+- **Keep plan-file writes scoped to the plan's own slug** — agents editing other plans' files corrupts the sync-back.
+- **Cost**: parallel max-thinking agents + full monorepo suites are expensive — use the cap, and downgrade profiles for mechanical plans.
+
+## Fleet board
+
+Maintain and show on every fleet update:
+
+`plan | workspace | agent | branch | stage: forge|redteam|preflight|cooking|gated|verifying|pr-open|merged | pending items`
