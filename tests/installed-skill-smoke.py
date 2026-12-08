@@ -51,6 +51,17 @@ def smoke(folder, project):
             assert "comment_id=42" in result.stdout
             run("post-reply.sh", "acme", "demo", 7, 42, "review", body, receipt, "reply-42")
             run("post-reply.sh", "acme", "demo", 7, 42, "review", body, receipt, "reply-42")
+        elif name == "pr-review-loop":
+            api["GET /repos/acme/demo/commits/" + head + "/status"] = {"statuses": []}
+            api["GET /repos/acme/demo/commits/" + head + "/check-runs"] = {"check_runs": []}
+            api["GET " + pr + "/comments?per_page=100"] = []
+            api["GET " + pr + "/reviews?per_page=100"] = []
+            api["GET /repos/acme/demo/issues/7/comments?per_page=100"] = []
+            responses.write_text(json.dumps(api))
+            result = run("pr-feedback-state.sh", "acme", "demo", 7, "--init")
+            data = json.loads(result.stdout)
+            assert data["ci"] == "none", data
+            assert data["feedback"]["total"] == 0, data
         elif name == "pr-review-verify-fixes":
             run("post-followup-summary.sh", "acme", "demo", 7, head, body, receipt)
             verdicts = work / "verdicts"
@@ -63,7 +74,8 @@ def smoke(folder, project):
             run("post-thread-replies.sh", "acme", "demo", 7, verdicts, receipt)
         if log.exists():
             writes = [json.loads(row) for row in log.read_text().splitlines() if json.loads(row)["key"].startswith("POST ")]
-            assert len(writes) == (2 if name == "pr-review-verify-fixes" else 1), writes
+            expected_writes = {"pr-review-verify-fixes": 2, "pr-review-loop": 0}.get(name, 1)
+            assert len(writes) == expected_writes, writes
 
 
 if __name__ == "__main__":
