@@ -6,7 +6,7 @@ source_root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/pr-skill-install.XXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 export DISABLE_TELEMETRY=1
-names=(pr-create pr-review-publish pr-review-respond pr-review-verify-fixes)
+names=(pr-create pr-review-loop pr-review-publish pr-review-respond pr-review-verify-fixes)
 
 npx --yes skills@1.7.4 --version
 for mode in default copy; do
