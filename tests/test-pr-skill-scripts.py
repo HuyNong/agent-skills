@@ -18,6 +18,7 @@ from consumer_harness_contracts import ConsumerHarnessContracts
 from review_boundary_contracts import ReviewBoundaryContracts
 from consumer_case_contracts import ConsumerCaseContracts
 from git_guard_contracts import GitGuardContracts
+from pr_feedback_state_contracts import PrFeedbackStateContracts
 
 FILES = "/repos/acme/demo/pulls/7/files"
 COMMENTS = "/repos/acme/demo/pulls/7/comments"
