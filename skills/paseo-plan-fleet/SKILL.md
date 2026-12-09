@@ -213,6 +213,26 @@ Verdict PER PASS: PASS / PASS_WITH_CONCERNS / FAIL with per-item evidence (file:
 
 Verifier FAIL/concerns → coordinator relays findings to the cook agent via `send_agent_prompt` (it has the context to fix), then re-verifies the delta.
 
+### Proportional verification tiers — Tier-M / Tier-S
+
+A uniform full-pipeline lane applied to micro-changes creates a poor overhead-to-value ratio. Be honest about what is cuttable: the CI cycle itself is often irreducible because the micro-fix's purpose is frequently CI validation. The cuttable cost is the independent-verifier spawn and its coordination overhead.
+
+Tier-M requires ALL THREE hard criteria. No partial qualification:
+
+1. **Surface** — the diff touches only config/test/tooling files: zero product logic, zero public-contract surface.
+2. **Proof** — verification is mechanically deterministic: it passes or fails without judgment. Example: run the hardened test 30 times plus mutation-proof that it still fails when broken. If evaluating evidence requires judgment, it is not Tier-M.
+3. **Isolation** — no interaction effects with the surrounding system. Path-format semantics, ordering dependencies, cache-artifact contracts, and floor/threshold coupling all count as interaction effects and disqualify Tier-M regardless of diff size.
+
+Tier-M process: single agent implements and produces the deterministic proof → PR → babysit → fast gate. The independent-verifier spawn is omitted. Compensation control: the gate authority must review the PROOF DESIGN, not merely the proof results. "Is this proof even the right proof" is precisely what an adversarial verifier would have caught, and it is the main thing Tier-M trades away. The gate must be able to say no when the proof is vacuous or misaimed.
+
+Tier-S is the default for everything else: product logic, contracts, security surface, shared infrastructure, or ANY failed Tier-M criterion. When in doubt, Tier-S.
+
+Mandatory escape hatch: an implementer working under Tier-M who hits unexpected complexity must upgrade to Tier-S immediately and say so. Forcing a complicated change through the micro tier is a protocol violation worse than over-verifying.
+
+Diff size is not the criterion — judgment surface is. Real anti-pattern: adding `relative_files = true` to coverage config is a one-line diff, but correctness requires `[paths]` mapping analysis and interacts with coverage-floor extraction — small diff, Tier-S judgment surface. Conversely, a 200-line test-only change with a deterministic proof can be honest Tier-M.
+
+The controller assigns the tier at lane dispatch and records the criteria evaluation explicitly: which of 1/2/3 passed and why. The orchestrator may veto or upgrade the tier at any point. Upgrading is never wrong; downgrading mid-flight is forbidden — once a lane is running at a tier, it finishes at that tier or upgrades, never downgrades.
+
 ## 4. Gate protocol
 
 Default **owner-direct**: the owner opens the workspace in the Paseo UI and decides with the agent directly. The agent must still report the sign-off list + dispositions to the coordinator (notifyOnFinish carries it).
