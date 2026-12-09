@@ -6,6 +6,8 @@ Historical release notes before this file was introduced remain in [GitHub Relea
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-09
+
 ### Added
 
 - `paseo-plan-fleet` 2.5.0: classification-based merge gate for repos with degraded CI, including causal evidence classes, positive-proof techniques, mandatory issue filing, and independent gate re-verification.
