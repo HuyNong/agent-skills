@@ -228,6 +228,26 @@ Rules for both modes:
 - Hard adversarial items may optionally route to `paseo-committee` for a recommendation before the owner decides — only when the owner asks.
 - No timeout action on a waiting gate — the agent idles safely; the board shows `awaiting-owner`.
 
+### Message-passing classification protocol
+
+Some providers cannot steer: steer degrades to queue, so every non-interrupt message waits for the recipient's turn to end. Cook and verifier turns can run an hour or more. A redirect sent in queue mode is semantically broken — by the time it lands, the work it meant to stop is done.
+
+Classify every controller→subagent message before sending into exactly one class:
+
+- **INFO** — status, added context, non-urgent guidance → queue/steer is correct.
+- **REDIRECT** — change of approach, new constraints, stop the current line of work → MUST use `activeTurnBehavior: "interrupt"`. Forbidden from queue, no exceptions.
+- **CRITICAL** — wrong branch, wrong file ownership, destructive risk, security exposure → interrupt immediately, no deliberation.
+
+Invariant: any message whose meaning includes "stop or change what you are currently doing" is forbidden from queue mode.
+
+The mode parameter is the enforcement mechanism — Paseo acts on it. Class tags in message content, such as `[INFO]`, `[REDIRECT]` and `[CRITICAL]`, exist only for human audit readability. A tagged-but-queued redirect is a protocol violation. Compliance is measured by the actual `activeTurnBehavior` used; the controller must be able to cite it per message when audited.
+
+Interrupt cost is controlled by commit hygiene, not by avoiding necessary interrupts. Work product lives in filesystem/git, not turn context. Every cook/verifier mandate must include commit-early-commit-often boilerplate at spawn time: each completed sub-step is a commit. Then interrupts cost only in-turn reasoning, never real work. Squash-merge at ship time keeps final history clean regardless. Do not retrofit hygiene mandates into mid-flight agents; apply them at spawn time.
+
+Interrupt semantics are safe to exploit: an interrupt carries earlier agent-queued messages forward in order, so redirecting does not lose accumulated queued context. Human-queued items are the exception — do not rely on them surviving.
+
+Do not interrupt everything. Interrupts have real cost because they cut a turn. This discipline exists precisely so interrupt stays cheap-but-rare. If everything is urgent, nothing is.
+
 ## 5. While cooking
 
 - **Permission requests** surface via notifyOnFinish → relay to the owner; don't resolve them yourself.
