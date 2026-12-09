@@ -66,7 +66,7 @@ status_items=$(gh api "repos/$owner/$repo/commits/$head_sha/status" --jq '
    | {name: .context, surface: "status", desc: (.description // ""),
       bucket: (if .state == "success" then "pass"
                elif .state == "pending" then "pending" else "fail" end),
-      state, link: .target_url}]' 2>/dev/null || echo '[]')
+      state, link: .target_url}]')
 
 run_items=$(gh api "repos/$owner/$repo/commits/$head_sha/check-runs" --jq '
   [.check_runs[]
@@ -75,7 +75,7 @@ run_items=$(gh api "repos/$owner/$repo/commits/$head_sha/check-runs" --jq '
                elif .conclusion == "success" then "pass"
                elif .conclusion == "skipped" or .conclusion == "neutral" then "skipping"
                elif .conclusion == "cancelled" then "cancel" else "fail" end),
-      state: (.conclusion // .status), link: .html_url}]' 2>/dev/null || echo '[]')
+      state: (.conclusion // .status), link: .html_url}]')
 
 checks_json=$(jq -n --argjson s "$status_items" --argjson r "$run_items" \
   '$r + $s | group_by(.name) | map(.[0])')
@@ -99,11 +99,11 @@ ci_and_checks=$(jq -n --argjson all "$checks_json" \
   | ([$m[].name] | map(select(. as $n | $prev_meaningful | index($n) | not))) as $gained
   | ([$prev_meaningful[] | select(. as $n | [$m[].name] | index($n) | not)]) as $expected_missing
   | ([$m[] | select(.name | test($require; "i"))] | length) as $req_found
-  | {ci: (if ($m | length) == 0 then "none"
-          elif any($m[]; .bucket == "fail" or .bucket == "cancel") then "red"
+  | {ci: (if any($m[]; .bucket == "fail" or .bucket == "cancel") then "red"
           elif any($m[]; .bucket == "pending") then "pending"
           elif ($expected_missing | length) > 0 then "pending"
           elif ($require != "" and $req_found == 0) then "pending"
+          elif ($m | length) == 0 then "none"
           else "green" end),
      checks: {
        pending:  ([$m[] | select(.bucket == "pending")] | length),

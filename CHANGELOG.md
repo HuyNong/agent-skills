@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes to this project are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and release versions use semantic versioning tags.
+
+Historical release notes before this file was introduced remain in [GitHub Releases](https://github.com/HuyNong/agent-skills/releases).
+
+## [Unreleased]
+
+## [2.6.0] - 2026-12-09
+
+### Added
+
+- `paseo-plan-fleet` 2.5.0: classification-based merge gate for repos with degraded CI, including causal evidence classes, positive-proof techniques, mandatory issue filing, and independent gate re-verification.
+- `paseo-plan-fleet` 2.5.0: controller-to-subagent message-passing classification protocol for INFO, REDIRECT, and CRITICAL messages, with interrupt-mode enforcement and commit hygiene requirements.
+- `paseo-plan-fleet` 2.5.0: proportional Tier-M/Tier-S verification policy for micro-changes, including hard eligibility criteria, proof-design review, escape hatch, and upgrade-only tier changes.
+- Regression contracts for `pr-feedback-state.sh` covering check API failure modes, lazy CI registration, required contexts, baseline/new/ack handling, and feedback filtering.
+- Installer matrix coverage for independent installation and removal of `paseo-plan-fleet`.
+- Self-containment regression coverage rejecting machine-specific paths in distributed skill instructions.
+
+### Fixed
+
+- `pr-review-loop`: commit status and check-run API failures now fail closed with the underlying GitHub or transport error visible instead of being hidden, corrupted into `jq` errors, or reported as an empty check state.
+- `pr-review-loop`: previously meaningful or required check contexts missing from the current head now keep CI classified as `pending` instead of being reported as `none`.
+- `paseo-plan-fleet`: examples now match the live Paseo MCP contracts for object-map labels, required workspace isolation, and client-side label filtering.
+- `paseo-plan-fleet`: composed PR-review skills are resolved through the consuming runtime's skill catalog rather than machine-specific installation paths.
+- `paseo-plan-fleet`: repository-specific hard-coded check commands are replaced by explicit resolved-check-command substitution.
+
+### Changed
+
+- README now distinguishes independent installability from runtime composition and documents cross-skill dependency requirements.

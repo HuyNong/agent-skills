@@ -5,7 +5,7 @@ compatibility: Requires the Paseo CLI and daemon with worktree-capable agents.
 license: MIT
 metadata:
   author: HuyNong
-  version: "2.4.0"
+  version: "2.5.0"
 ---
 
 # Plan Fleet
@@ -159,7 +159,7 @@ Check host availability (`list_hosts` / `paseo host ls`) before dispatching any 
 3. **Verify setup finished, not just started** — the worktree setup script may copy gitignored dirs (`plans/`) and install deps asynchronously. Confirm the plan dir exists AND its content matches the source (check a recently-edited file or a marker like `Red Team Review`) before spawning the agent.
    - If the plan dir is missing/incomplete: top up ONLY that one dir. **Never `rm` or bulk re-copy `plans/`** — the setup script owns it and may still be writing.
 4. `list_profiles` → materialize the chosen profile into `create_agent`'s `provider`/`settings`.
-5. `create_agent { title: "Cook: <slug>", workspaceId, provider, settings, labels: ["fleet:<program>", "plan:<slug>"], initialPrompt: <template below>, notifyOnFinish: true }`
+5. `create_agent { title: "Cook: <slug>", workspaceId, provider, settings, labels: {"fleet": "<program>", "plan": "<slug>"}, initialPrompt: <template below>, notifyOnFinish: true }`
    - `notifyOnFinish` stays **true even in owner-direct gate mode** — it is the coordinator's only guaranteed signal.
 6. **Cap 3 concurrent cook agents.** Stagger additional spawns; more parallel worktrees × the check suite = CPU/token contention.
 
@@ -178,13 +178,13 @@ Execute `plans/<slug>/plan.md` — all phases in order, per the phase files.
 
 ## Rules
 - Commit per phase (or coherent change group): conventional commits, lowercase imperative, no trailing period, no AI/tool references.
-- Before each commit run repo checks on affected projects: `bunx moon run <proj>:lint <proj>:test <proj>:build <proj>:format` (format last). If hooks fail on environment issues (missing prek etc.), run the suite manually and commit `--no-verify`; note it in the report.
+- Before each commit run the owner-confirmed check command for affected projects: `<resolved-check-command>` (resolved by the coordinator from `paseo.json` scripts or the owner-approved equivalent). If hooks fail on environment issues (missing prek etc.), run the suite manually and commit `--no-verify`; note it in the report.
 - Sign-off gates: at each owner-decision item, write a per-item disposition + your recommendation into the phase file, then STOP and report the sign-off list. Never apply gated changes unapproved.
 - Deviation rule: if evidence contradicts the plan (dead code, wrong counts, premise failure), deviate the minimum needed, record it, report it. A large premise break → stop and escalate instead.
 - Keep `status:` frontmatter and phase checkboxes in the plan files current — they are the durable state of record.
 - Do NOT push, do NOT open PRs, do NOT merge, do NOT force-push or rewrite history.
 <when --ship, replace the previous line with:>
-- Ship policy: when all phases pass checks **and the verifier verdict is PASS or PASS_WITH_CONCERNS**, push the branch and open a PR per repo conventions (paseo.json metadataGeneration.pullRequest + the PR template), referencing the verifier report path in the PR body. Then babysit it with the `pr-review-loop` skill — read `~/.config/devin/skills/pr-review-loop/SKILL.md` if it isn't in your catalog (needs `pr-review-respond`, same dir). Stay in the loop until DONE or BLOCKED and report the PR URL + the loop's completion report. NEVER merge — the owner merges.
+- Ship policy: when all phases pass checks **and the verifier verdict is PASS or PASS_WITH_CONCERNS**, push the branch and open a PR per repo conventions (paseo.json metadataGeneration.pullRequest + the PR template), referencing the verifier report path in the PR body. Then babysit it with the `pr-review-loop` skill resolved through this runtime's skill catalog; `pr-review-respond` must be available in the same runtime. If either skill is absent, stop and report the missing dependency instead of guessing a path. Stay in the loop until DONE or BLOCKED and report the PR URL + the loop's completion report. NEVER merge — the owner merges.
 
 ## Report
 End each completed turn with: commits (sha + subject), per-phase summary, deviations, sign-off list (if gated), verification results, follow-ups (production watch items, docs debt).
@@ -192,14 +192,14 @@ End each completed turn with: commits (sha + subject), per-phase summary, deviat
 
 ### Verifier prompt template (spawn after cook reports all phases complete)
 
-`create_workspace { mode: "checkout-branch", branch: "<cook branch>" }` — a clean checkout, then `create_agent` with `labels: ["fleet:<program>", "plan:<slug>", "role:verifier"]`:
+`create_workspace { isolation: "worktree", mode: "checkout-branch", branch: "<cook branch>" }` — a clean checkout, then `create_agent` with `labels: {"fleet": "<program>", "plan": "<slug>", "role": "verifier"}`:
 
 ```text
 You are an independent verifier with zero context. A cook agent claims branch `<branch>` fully implements `plans/<slug>/plan.md`. Run TWO passes.
 
 ## Pass 1 — plan adherence
 1. Read plan.md + all phase files (including Red Team Review).
-2. Run the repo check suite on affected projects: `bunx moon run <proj>:lint :test :build :format`.
+2. Run the owner-confirmed check command for affected projects: `<resolved-check-command>`.
 3. Adversarial review of `git diff origin/main...HEAD` vs plan intent. Flag: missing scope, silent extra scope, behavior drift the plan didn't authorize, skipped/weakened tests, false claims in the cook report, gated items applied without a recorded disposition.
 
 ## Pass 2 — code quality (same diff, reviewed as if the plan didn't exist)
@@ -212,6 +212,26 @@ Verdict PER PASS: PASS / PASS_WITH_CONCERNS / FAIL with per-item evidence (file:
 ```
 
 Verifier FAIL/concerns → coordinator relays findings to the cook agent via `send_agent_prompt` (it has the context to fix), then re-verifies the delta.
+
+### Proportional verification tiers — Tier-M / Tier-S
+
+A uniform full-pipeline lane applied to micro-changes creates a poor overhead-to-value ratio. Be honest about what is cuttable: the CI cycle itself is often irreducible because the micro-fix's purpose is frequently CI validation. The cuttable cost is the independent-verifier spawn and its coordination overhead.
+
+Tier-M requires ALL THREE hard criteria. No partial qualification:
+
+1. **Surface** — the diff touches only config/test/tooling files: zero product logic, zero public-contract surface.
+2. **Proof** — verification is mechanically deterministic: it passes or fails without judgment. Example: run the hardened test 30 times plus mutation-proof that it still fails when broken. If evaluating evidence requires judgment, it is not Tier-M.
+3. **Isolation** — no interaction effects with the surrounding system. Path-format semantics, ordering dependencies, cache-artifact contracts, and floor/threshold coupling all count as interaction effects and disqualify Tier-M regardless of diff size.
+
+Tier-M process: single agent implements and produces the deterministic proof → PR → babysit → fast gate. The independent-verifier spawn is omitted. Compensation control: the gate authority must review the PROOF DESIGN, not merely the proof results. "Is this proof even the right proof" is precisely what an adversarial verifier would have caught, and it is the main thing Tier-M trades away. The gate must be able to say no when the proof is vacuous or misaimed.
+
+Tier-S is the default for everything else: product logic, contracts, security surface, shared infrastructure, or ANY failed Tier-M criterion. When in doubt, Tier-S.
+
+Mandatory escape hatch: an implementer working under Tier-M who hits unexpected complexity must upgrade to Tier-S immediately and say so. Forcing a complicated change through the micro tier is a protocol violation worse than over-verifying.
+
+Diff size is not the criterion — judgment surface is. Real anti-pattern: adding `relative_files = true` to coverage config is a one-line diff, but correctness requires `[paths]` mapping analysis and interacts with coverage-floor extraction — small diff, Tier-S judgment surface. Conversely, a 200-line test-only change with a deterministic proof can be honest Tier-M.
+
+The controller assigns the tier at lane dispatch and records the criteria evaluation explicitly: which of 1/2/3 passed and why. The orchestrator may veto or upgrade the tier at any point. Upgrading is never wrong; downgrading mid-flight is forbidden — once a lane is running at a tier, it finishes at that tier or upgrades, never downgrades.
 
 ## 4. Gate protocol
 
@@ -227,6 +247,26 @@ Rules for both modes:
 - Batch review: when several plans are gated, coordinator may present a consolidated pending-gates board for one review session.
 - Hard adversarial items may optionally route to `paseo-committee` for a recommendation before the owner decides — only when the owner asks.
 - No timeout action on a waiting gate — the agent idles safely; the board shows `awaiting-owner`.
+
+### Message-passing classification protocol
+
+Some providers cannot steer: steer degrades to queue, so every non-interrupt message waits for the recipient's turn to end. Cook and verifier turns can run an hour or more. A redirect sent in queue mode is semantically broken — by the time it lands, the work it meant to stop is done.
+
+Classify every controller→subagent message before sending into exactly one class:
+
+- **INFO** — status, added context, non-urgent guidance → queue/steer is correct.
+- **REDIRECT** — change of approach, new constraints, stop the current line of work → MUST use `activeTurnBehavior: "interrupt"`. Forbidden from queue, no exceptions.
+- **CRITICAL** — wrong branch, wrong file ownership, destructive risk, security exposure → interrupt immediately, no deliberation.
+
+Invariant: any message whose meaning includes "stop or change what you are currently doing" is forbidden from queue mode.
+
+The mode parameter is the enforcement mechanism — Paseo acts on it. Class tags in message content, such as `[INFO]`, `[REDIRECT]` and `[CRITICAL]`, exist only for human audit readability. A tagged-but-queued redirect is a protocol violation. Compliance is measured by the actual `activeTurnBehavior` used; the controller must be able to cite it per message when audited.
+
+Interrupt cost is controlled by commit hygiene, not by avoiding necessary interrupts. Work product lives in filesystem/git, not turn context. Every cook/verifier mandate must include commit-early-commit-often boilerplate at spawn time: each completed sub-step is a commit. Then interrupts cost only in-turn reasoning, never real work. Squash-merge at ship time keeps final history clean regardless. Do not retrofit hygiene mandates into mid-flight agents; apply them at spawn time.
+
+Interrupt semantics are safe to exploit: an interrupt carries earlier agent-queued messages forward in order, so redirecting does not lose accumulated queued context. Human-queued items are the exception — do not rely on them surviving.
+
+Do not interrupt everything. Interrupts have real cost because they cut a turn. This discipline exists precisely so interrupt stays cheap-but-rare. If everything is urgent, nothing is.
 
 ## 5. While cooking
 
@@ -244,9 +284,35 @@ Rules for both modes:
 - When a plan's PR merges while a sibling's PR is open on a hotspot file: notify the affected cook agent — `send_agent_prompt` "origin/main moved: rebase your branch, resolve conflicts preserving your intent, re-run affected checks." The cook agent owns its own rebase (it has the context).
 - Reviewer asks for structural change contradicting the plan → escalate to the owner; evidence-backed rebuttals are the agent's job.
 
+### Classification-based merge gate — degraded CI
+
+Use this gate only when the repo's CI cannot go green for reasons outside the lane's control: account-level Actions outages, billing or spending-limit job-cannot-start failures, or dead workflows. In that state the green-based merge gate is impossible by construction, so the gate shifts from green-based to classification-based. This is a per-repo, per-era posture, typically pre-production — never the fleet-wide default. It lapses as soon as green CI is reliably achievable again or the project ships to production.
+
+Every non-green or missing check on the exact head must be causally classified with inspectable evidence into exactly one class:
+
+- **INFRASTRUCTURE NOISE** — disclose prominently in the merge-ready report; non-blocking.
+- **LANE-CAUSED PRODUCT SIGNAL** — hard blocker until fixed and re-verified. No exceptions ever.
+
+There is no third class. **Unknown is not a classification** — it is unfinished investigation.
+
+Burden of proof:
+
+- Prefer positive proof wherever obtainable. Inference from absence-of-local-reproduction is the weakest acceptable evidence and must be disclosed as such.
+- **Timing physics**: compare status-posting timestamps against push time. If the pytest suite needs 694s but the failure posted 5min17s after push, workers provably never ran — positive proof of pre-worker failure, not inference.
+- **Simultaneity**: statuses posted one second apart with no prior pending statuses indicate a synthetic reporting path, such as pre-worker failure loops, not real lane execution.
+- **Flake reproduction stats**: repeated single-test runs on the exact head AND base — for example 10/10 head and 5/5 base passing — can prove non-determinism or lane-independence.
+- **Cache-artifact forensics**: coverage or build artifacts restored from remote cache can carry non-portable absolute paths. Check whether the failure is an artifact-contract failure rather than product behavior.
+- **Zero-overlap reasoning**: when a merge refresh brings in files with provably zero intersection with lane files and the first parent is the exact previously verified head, full re-verification is unnecessary; light validation plus merge-cleanliness proof suffices. State this reasoning explicitly in the report.
+
+The trust basis stays strict: verifier PASS or PASS_WITH_CONCERNS backed by local validation evidence is primary. External live checks such as CodeRabbit or advisory AI review still require full disposition — zero unaddressed substantive feedback. The classification gate never relaxes either requirement.
+
+Before merge-ready, every verifier concern, every confirmed flaky or pre-existing defect, and every residual uncertainty — including "exact failing step unknown" — must exist as a filed GitHub issue with evidence and a suggested direction. The merge-ready report must list exact issue URLs. A "zero concerns filed" claim requires explicit justification.
+
+The merge gate authority — orchestrator or owner — independently re-verifies every classification instead of trusting fleet assertions. Evidence must be inspectable: linked logs, timestamps, and reproduction stats, not claims. Disclose external review coverage limitations honestly; for example, "advisory review produced zero usable findings" means verification rests on the independent verifier alone.
+
 ### Babysit loop — cook-owned via `pr-review-loop`
 
-1. The cook agent babysits its own PR in-turn via `pr-review-loop` (skill at `~/.config/devin/skills/pr-review-loop/`; requires `pr-review-respond`, same runtime). Each round is `sleep` + its snapshot script — evaluate → fix → commit → push → reply until checks are green on the current head and no pending feedback. Default knobs; `--baseline=now` only if the owner wants pre-open feedback ignored.
+1. The cook agent babysits its own PR in-turn via `pr-review-loop`, resolved through the runtime skill catalog; `pr-review-respond` must be available in the same runtime. The coordinator verifies both before authorizing ship. Each round is `sleep` + its snapshot script — evaluate → fix → commit → push → reply until checks are green on the current head and no pending feedback. Default knobs; `--baseline=now` only if the owner wants pre-open feedback ignored.
 2. The loop's standing authorization covers per-round fix+push+reply — no per-comment re-approval. Its escalation list becomes coordinator dispatches: LOCKED findings, product/scope calls, merge conflicts, auth failures, unrelated CI red → loop exits **BLOCKED** with evidence.
 3. On `notifyOnFinish`, read the completion report: **DONE** → `ready-for-merge` → report to owner. **BLOCKED / max-rounds idle** → `needs-owner` or re-dispatch with changed scope — never resend the same "babysit" prompt.
 4. **Sibling merge on a hotspot is still coordinator work** — the loop only watches its own PR's head. Dispatch the rebase notice above via `send_agent_prompt`; it interleaves with the running loop.
@@ -274,11 +340,11 @@ Concurrent teardowns are safe: the sync uses rsync `-u` (mtime) so a stale copy 
 Fleet truth lives outside the coordinator. A new session rebuilds the board:
 
 1. `paseo workspace ls` → live `cook:` workspaces + worktree paths.
-2. `list_agents` (filter `labels: fleet:<program>` or by workspaceId) → agent status.
+2. `list_agents` → filter client-side by `labels.fleet == "<program>"` or by workspaceId → agent status.
 3. Per worktree: `git log origin/main..HEAD --oneline` + `git status` → commits, cleanliness.
 4. `gh pr list --state open` → open PRs + check status.
 5. Plan `status:` frontmatter + phase checkboxes → ground truth of progress.
-6. Resume: `send_agent_prompt` to live agents. Dead agent + live branch → `create_workspace { mode: "checkout-branch", branch }` + fresh agent briefed "resume from current state; plan files are the source of truth."
+6. Resume: `send_agent_prompt` to live agents. Dead agent + live branch → `create_workspace { isolation: "worktree", mode: "checkout-branch", branch }` + fresh agent briefed "resume from current state; plan files are the source of truth."
 
 ## 10. Gotchas (hard-won)
 

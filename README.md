@@ -57,6 +57,17 @@ npx skills remove --skill github-pr-create github-pr-review-publish \
   github-pr-review-respond github-pr-review-verify-fixes -g
 ```
 
+## Runtime dependencies
+
+Skills remain independently installable, but two workflows compose other skills at runtime:
+
+| Skill | Runtime dependency |
+|---|---|
+| `pr-review-loop` | Requires `pr-review-respond` in the same runtime. |
+| `paseo-plan-fleet` | Commits-only operation has no PR-skill dependency. `--ship` and PR babysitting require `pr-review-loop` and `pr-review-respond` in the cook agent's runtime. |
+
+Resolve composed skills through the consuming runtime's skill catalog. Do not assume a machine-specific installation path.
+
 ## Requirements
 
 - Node.js/npm for the installer; validation uses Node.js 24 and skills CLI 1.7.4.
@@ -85,7 +96,7 @@ A correct review uses **Accepted** while its fix is planned or verified only loc
 
 ## Resource handling
 
-Agents resolve bundled helpers relative to the loaded skill's directory and keep their working directory in the consuming repository. Skills do not depend on Claude-specific global paths or another installed skill. Temporary review artifacts belong to the current invocation; failed operations retain artifacts and report partial results instead of retrying blindly.
+Agents resolve bundled helpers relative to the loaded skill's directory and keep their working directory in the consuming repository. Bundled resources never depend on machine-specific global paths. Composition across skills is explicit and declared in the dependency table; agents resolve those skills through the consuming runtime's catalog rather than assumed paths. Temporary review artifacts belong to the current invocation; failed operations retain artifacts and report partial results instead of retrying blindly.
 
 Posting workflows use private delivery receipts bound to identity, repository, PR, evaluated snapshot, source manifest, body and target. A posted summary and its replies/link pass are separate items: resume skips proven successes and reconciles unknown writes before retrying. An ambiguous or unseen result after a lost response stays unknown. Keep the receipt across sessions; it records delivery, not authorization or an exactly-once guarantee. Legacy helper calls without the optional receipt remain one-shot.
 
