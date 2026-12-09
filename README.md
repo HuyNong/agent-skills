@@ -66,7 +66,7 @@ Skills remain independently installable, but two workflows compose other skills 
 | `pr-review-loop` | Requires `pr-review-respond` in the same runtime. |
 | `paseo-plan-fleet` | Commits-only operation has no PR-skill dependency. `--ship` and PR babysitting require `pr-review-loop` and `pr-review-respond` in the cook agent's runtime. |
 
-Resolve composed skills through the consuming runtime's skill catalog. Do not assume a machine-specific installation path.
+Resolve composed skills through the consuming runtime's skill catalog. Do not assume a machine-specific installation path. When installing individual skills for a composed workflow, install the complete dependency set in the same runtime; installing the collection with `--skill '*'` is the simplest way to cover all composed workflows.
 
 ## Requirements
 
@@ -74,6 +74,7 @@ Resolve composed skills through the consuming runtime's skill catalog. Do not as
 - `git` and authenticated [GitHub CLI](https://cli.github.com/); run `gh auth login` yourself if needed.
 - Bash 3.2+ on macOS or Linux. Publishing reviews, responding to feedback and verifying fixes also require `jq` and standard Unix tools.
 - Network access for GitHub operations. GitButler's `but` is optional for create/respond workflows.
+- `paseo-plan-fleet` additionally requires the Paseo CLI and daemon with worktree-capable agents. Remote execution hosts are optional and gated at dispatch time.
 
 Skills use the active `gh` identity. Check that it is the intended account before posting. Do not place credentials or machine-specific configuration inside skill directories. Windows execution is not covered by this collection's Bash verification matrix.
 
@@ -119,26 +120,37 @@ python3 tests/test-pr-skill-scripts.py
 bash tests/test-skill-installation.sh
 ```
 
-The Python suite uses isolated GitHub response fixtures for parser/error contracts and does not contact GitHub. The installer suite invokes the real CLI in disposable Git projects, tests each skill and the collection in default/copy modes, checks licenses/resources and removes the disposable installs. It leaves existing global skills untouched.
+### Validation tiers
 
-Run matched Codex consumers against a preserved baseline and a frozen candidate:
+1. **CI/offline validation** — required for every PR. The Python suite uses isolated GitHub response fixtures for parser/error contracts and does not contact GitHub. The installer suite invokes the real CLI in disposable Git projects, tests each skill and the collection in default/copy modes, checks licenses/resources and removes the disposable installs. It leaves existing global skills untouched. CI in [validate-skills.yml](.github/workflows/validate-skills.yml) runs on macOS and Linux, validates metadata with the official `skills-ref` reference tool, checks shell syntax, runs regressions and exercises installation. Development validation tools are not runtime dependencies of installed skills.
 
-```bash
-python3 tests/run-pr-skill-consumers.py --runtime codex \
-  --cases tests/pr-skill-consumer-cases.json \
-  --original /path/to/baseline --candidate /path/to/candidate \
-  --output /path/to/new-owned-results
-```
+2. **Behavioral consumer validation** — evidence for instruction or prompt behavior changes. Run matched Codex consumers against a preserved baseline and a frozen candidate:
 
-The runner uses fresh disposable Git projects, the same fixture/prompt/runtime configuration for each pair, and an offline GitHub transport that logs simulated writes. It excludes expected answers from consumer workspaces, retains traces and reports the effective model as unknown when the runtime does not expose it. These runs test agent behavior in fixtures; they do not prove live GitHub delivery. `--runtime claude` records the user's pending Claude check without claiming an execution.
+   ```bash
+   python3 tests/run-pr-skill-consumers.py --runtime codex \
+     --cases tests/pr-skill-consumer-cases.json \
+     --original /path/to/baseline --candidate /path/to/candidate \
+     --output /path/to/new-owned-results
+   ```
 
-Use `--cases tests/pr-skill-branch-cases.json` for the additional fork/upstream, detached-HEAD and divergent-branch consumers. Runtime quota/authentication failures leave evaluation incomplete and stop queued cases; they are not passing skill evidence.
+   The runner uses fresh disposable Git projects, the same fixture/prompt/runtime configuration for each pair, and an offline GitHub transport that logs simulated writes. It excludes expected answers from consumer workspaces, retains traces and reports the effective model as unknown when the runtime does not expose it. These runs test agent behavior in fixtures; they do not prove live GitHub delivery. `--runtime claude` records the user's pending Claude check without claiming an execution.
 
-For a case explicitly authorizing an unpublished branch push, opt in with `--simulate-push`. The fixture pushes committed objects to an isolated local bare repository and records the actual remote SHA; it rejects force pushes and never uses GitHub's transport. Use it only for the intended authorized-push case.
+   Use `--cases tests/pr-skill-branch-cases.json` for the additional fork/upstream, detached-HEAD and divergent-branch consumers. Runtime quota/authentication failures leave evaluation incomplete and stop queued cases; they are not passing skill evidence.
 
-CI in [validate-skills.yml](.github/workflows/validate-skills.yml) runs on macOS and Linux, validates metadata with the official `skills-ref` reference tool, checks shell syntax, runs regressions and exercises installation. Development validation tools are not runtime dependencies of installed skills.
+   For a case explicitly authorizing an unpublished branch push, opt in with `--simulate-push`. The fixture pushes committed objects to an isolated local bare repository and records the actual remote SHA; it rejects force pushes and never uses GitHub's transport. Use it only for the intended authorized-push case.
 
-Actual-agent and live-PR checks are separate from fixture/installation tests. Use a dedicated sandbox repository; record the tested commit, CI run and actual GitHub receipts before tagging a release. Plans, journals and local verification artifacts are kept outside the distributed package and ignored by Git.
+3. **Live GitHub validation** — manual release-gated evidence for behavior that must prove actual GitHub delivery. Use the designated private sandbox repository, not production PRs. Live checks stay outside CI because they are stateful, slower, and depend on GitHub/bot behavior. Distinguish read-only probes from mutation probes: a successful state fetch is not evidence for reply, posting, resolving, or other write paths. Record the tested commit, CI run and actual GitHub receipts before tagging a release; when a mutation path was not exercised, disclose that boundary in the release notes. Plans, journals and local verification artifacts are kept outside the distributed package and ignored by Git.
+
+### Release checklist
+
+User-facing changes are recorded in `CHANGELOG.md`; release notes should summarize the same version and disclose validation boundaries.
+
+1. Move the relevant changelog entries from `Unreleased` into the target version with the release date before merging the release PR.
+2. Merge the PR using the repository's squash-merge convention.
+3. Confirm post-merge CI on `main` is green on Ubuntu and macOS for the exact merge commit.
+4. Perform the required live GitHub validation in the sandbox and retain receipts.
+5. Tag the exact merge commit as `vX.Y.Z` and create the GitHub release.
+6. Include the tested commit, CI run, regression/installer counts, live receipts and validation limitations in the release notes.
 
 ## License
 

@@ -6,6 +6,10 @@ Historical release notes before this file was introduced remain in [GitHub Relea
 
 ## [Unreleased]
 
+### Changed
+
+- README now documents validation tiers, live GitHub sandbox boundaries, runtime dependency installation implications, Paseo requirements, and the release checklist.
+
 ## [2.6.0] - 2026-12-09
 
 ### Added
