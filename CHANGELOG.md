@@ -6,6 +6,8 @@ Historical release notes before this file was introduced remain in [GitHub Relea
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-09
+
 ### Security
 
 - `paseo-plan-fleet` 2.5.1: cook and verifier profiles now default to non-bypass Devin profiles; permission-bypass profiles require explicit owner selection, and git hook bypasses require explicit per-commit owner approval plus manual-suite evidence.
