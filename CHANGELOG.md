@@ -6,6 +6,13 @@ Historical release notes before this file was introduced remain in [GitHub Relea
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-09
+
+### Security
+
+- `paseo-plan-fleet` 2.5.1: cook and verifier profiles now default to non-bypass Devin profiles; permission-bypass profiles require explicit owner selection, and git hook bypasses require explicit per-commit owner approval plus manual-suite evidence.
+- `pr-review-loop` 1.2.0: autonomous fix+push mode is now trust-gated for public or unknown-provenance feedback surfaces, with explicit `--trusted-autonomy` opt-in and stronger boundaries against instructions embedded in review text.
+
 ### Changed
 
 - README now documents validation tiers, live GitHub sandbox boundaries, runtime dependency installation implications, Paseo requirements, and the release checklist.

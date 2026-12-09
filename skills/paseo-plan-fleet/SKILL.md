@@ -5,7 +5,7 @@ compatibility: Requires the Paseo CLI and daemon with worktree-capable agents.
 license: MIT
 metadata:
   author: HuyNong
-  version: "2.5.0"
+  version: "2.5.1"
 ---
 
 # Plan Fleet
@@ -31,7 +31,7 @@ Entry modes:
 Knobs (fleet stage):
 - **`--ship`** per plan — unlock push + PR + babysit. **Default: commits-only.** Without it the agent must not push.
 - **`--gate relay`** — coordinator collects and relays owner decisions. **Default: owner-direct** (owner chats with the agent inside its workspace; coordinator only tracks reports).
-- **`--profile <name-or-provider/model>`** per plan — the cook runtime: a named profile (preferred — it carries tuned `settings`) or a bare `provider/model` such as `devin/swe-2-high`, `claude/opus`, `codex/gpt-5.4` (materialize via `inspect_provider`, never guess IDs). **Default: the strongest available Devin profile** (e.g. `devin-bypass`). Risky/irreversible plans → supervised.
+- **`--profile <name-or-provider/model>`** per plan — the cook runtime: a named profile (preferred — it carries tuned `settings`) or a bare `provider/model` such as `devin/swe-2-high`, `claude/opus`, `codex/gpt-5.4` (materialize via `inspect_provider`, never guess IDs). **Default: the strongest available non-bypass Devin profile.** Permission-bypass or relaxed-permission profiles require explicit owner selection for that plan and must be disclosed in the dispatch report; never choose them merely because they are strongest or available. Risky/irreversible plans → supervised.
 - **Fleet slug** (optional) — short program name used for agent labels and the status board.
 - **`--verify-profile <name-or-provider/model>`** (optional) — same forms for the verifier. **Default: Devin** (same as cook). Choose a different-family profile deliberately when you want adversarial distance — it's a trade-off, not the default.
 
@@ -40,7 +40,7 @@ Knobs (fleet stage):
 - The cook agent is **always a fresh zero-context agent** — it never "is" whoever wrote the plan. Plan files + prompt template are the entire handoff contract; authorship is irrelevant by design.
 - Pick profiles per plan: strongest for hairy plans, cheaper for mechanical ones, **supervised for risky/irreversible** plans.
 - Prefer a **different model family between planner and cook** on subtle/adversarial plans — same-family shares blind spots (mirrors ak-orchestrate's arbiter rule).
-- Cook and verifier both **default to the strongest Devin profile**. A different-family verifier catches correlated errors better — opt into it via `--verify-profile`, don't let it happen by accident.
+- Cook and verifier both **default to the strongest non-bypass Devin profile**. A different-family verifier catches correlated errors better — opt into it via `--verify-profile`, don't let it happen by accident.
 - Bare `provider/model` loses tuned settings (`modeId`, `thinkingOptionId`, features like Codex `fast_mode`) — prefer the named profile when one exists for that provider.
 - Providers differ on permission modes and on which repo skills they discover — the cook prompt treats plan files as the authority regardless, so runtime choice can't weaken the contract.
 - Want the plan's *authoring* agent to continue in a worktree instead? That's `paseo-handoff` + a workspace, not this skill.
@@ -178,7 +178,7 @@ Execute `plans/<slug>/plan.md` — all phases in order, per the phase files.
 
 ## Rules
 - Commit per phase (or coherent change group): conventional commits, lowercase imperative, no trailing period, no AI/tool references.
-- Before each commit run the owner-confirmed check command for affected projects: `<resolved-check-command>` (resolved by the coordinator from `paseo.json` scripts or the owner-approved equivalent). If hooks fail on environment issues (missing prek etc.), run the suite manually and commit `--no-verify`; note it in the report.
+- Before each commit run the owner-confirmed check command for affected projects: `<resolved-check-command>` (resolved by the coordinator from `paseo.json` scripts or the owner-approved equivalent). If hooks fail on environment issues (missing prek etc.), run the suite manually and stop with the hook failure evidence. Use `--no-verify` only when the owner explicitly approves a hook bypass for that commit; record the approval, manual-suite result, and reason in the report.
 - Sign-off gates: at each owner-decision item, write a per-item disposition + your recommendation into the phase file, then STOP and report the sign-off list. Never apply gated changes unapproved.
 - Deviation rule: if evidence contradicts the plan (dead code, wrong counts, premise failure), deviate the minimum needed, record it, report it. A large premise break → stop and escalate instead.
 - Keep `status:` frontmatter and phase checkboxes in the plan files current — they are the durable state of record.
@@ -351,7 +351,7 @@ Fleet truth lives outside the coordinator. A new session rebuilds the board:
 - **Never copy `plans/` into a worktree by hand** — the setup script owns it; a bulk `cp` can race it, and one stray `rm` destroys other plans' context. Top up single missing dirs only.
 - **Double-check before creating a workspace** — an existing workspace/branch for the slug means resume, not duplicate.
 - **A quiet agent is not a stalled agent** — check `get_agent_status`/`get_agent_activity` before intervening.
-- **`prek`/git hooks break in worktrees** (generated scripts can point at deleted paths) → regenerate hooks from the main checkout, or `--no-verify` + manual suite.
+- **`prek`/git hooks break in worktrees** (generated scripts can point at deleted paths) → regenerate hooks from the main checkout. If they still cannot run, stop or escalate with evidence; `--no-verify` is allowed only with explicit owner approval for that commit plus manual-suite evidence.
 - **Worktrees lack secrets** (env profiles, seeds envs are gitignored) — external-env work is parked with the owner, period.
 - **Instructions are soft, flags are hard** — don't rely on prompt fences for irreversible actions; use profile choice + `--ship` + owner-only merge.
 - **Keep plan-file writes scoped to the plan's own slug** — agents editing other plans' files corrupts the sync-back.

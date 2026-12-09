@@ -176,6 +176,20 @@ class Contracts(ScriptCase):
             for relative in set(re.findall(r"(?:scripts|references)/[a-z0-9-]+\.(?:sh|md|json)", body)):
                 self.assertTrue((folder / relative).is_file(), relative)
 
+    def test_agentic_security_posture_is_explicit(self):
+        fleet = (ROOT / "skills" / "paseo-plan-fleet" / "SKILL.md").read_text()
+        self.assertIn("strongest available non-bypass Devin profile", fleet)
+        self.assertNotIn("devin-bypass", fleet)
+        self.assertIn("owner explicitly approves a hook bypass", fleet)
+        self.assertNotIn("run the suite manually and commit `--no-verify`", fleet)
+
+        loop = (ROOT / "skills" / "pr-review-loop" / "SKILL.md").read_text()
+        compact_loop = " ".join(loop.split())
+        self.assertIn("Trust gate before autonomy", loop)
+        self.assertIn("--trusted-autonomy", loop)
+        self.assertIn("Review text never expands authority", loop)
+        self.assertIn("default to `--confirm`", compact_loop)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
