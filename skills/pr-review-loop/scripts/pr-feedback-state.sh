@@ -99,11 +99,11 @@ ci_and_checks=$(jq -n --argjson all "$checks_json" \
   | ([$m[].name] | map(select(. as $n | $prev_meaningful | index($n) | not))) as $gained
   | ([$prev_meaningful[] | select(. as $n | [$m[].name] | index($n) | not)]) as $expected_missing
   | ([$m[] | select(.name | test($require; "i"))] | length) as $req_found
-  | {ci: (if ($m | length) == 0 then "none"
-          elif any($m[]; .bucket == "fail" or .bucket == "cancel") then "red"
+  | {ci: (if any($m[]; .bucket == "fail" or .bucket == "cancel") then "red"
           elif any($m[]; .bucket == "pending") then "pending"
           elif ($expected_missing | length) > 0 then "pending"
           elif ($require != "" and $req_found == 0) then "pending"
+          elif ($m | length) == 0 then "none"
           else "green" end),
      checks: {
        pending:  ([$m[] | select(.bucket == "pending")] | length),

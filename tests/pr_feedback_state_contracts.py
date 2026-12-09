@@ -1,4 +1,6 @@
 """Check-state failure and lazy-registration regressions for pr-review-loop."""
+import json
+
 from script_fixtures import ScriptCase
 
 HEAD = "b" * 40
@@ -50,3 +52,31 @@ class PrFeedbackStateContracts(ScriptCase):
             with self.subTest(label=label):
                 self.respond(self.api_responses({"statuses": []}, response))
                 self.assert_fails_closed(self.run_state(), error)
+
+    def snapshot(self, *args):
+        result = self.run_state(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_missing_previous_contexts_keep_empty_checkset_pending(self):
+        previous = {"checks": {"meaningful": ["ci/test"]},
+                    "feedback": {"seen_keys": [], "handled_keys": []}}
+        state = self.write_json(self.work, "previous.json", previous)
+        self.respond(self.api_responses({"statuses": []}, {"check_runs": []}))
+        data = self.snapshot(state)
+        self.assertEqual(data["ci"], "pending")
+        self.assertEqual(data["checks"]["expected_missing"], ["ci/test"])
+
+    def test_required_context_missing_keeps_empty_checkset_pending(self):
+        self.process_environment["PR_LOOP_CHECK_REQUIRE"] = "^aggregate$"
+        self.respond(self.api_responses({"statuses": []}, {"check_runs": []}))
+        data = self.snapshot()
+        self.assertEqual(data["ci"], "pending")
+        self.assertTrue(data["checks"]["required_missing"])
+
+    def test_empty_checkset_without_expectations_remains_none(self):
+        self.respond(self.api_responses({"statuses": []}, {"check_runs": []}))
+        data = self.snapshot()
+        self.assertEqual(data["ci"], "none")
+        self.assertEqual(data["checks"]["expected_missing"], [])
+        self.assertFalse(data["checks"]["required_missing"])
