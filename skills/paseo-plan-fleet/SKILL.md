@@ -5,7 +5,7 @@ compatibility: Requires the Paseo CLI and daemon with worktree-capable agents.
 license: MIT
 metadata:
   author: HuyNong
-  version: "2.4.0"
+  version: "2.5.0"
 ---
 
 # Plan Fleet
@@ -243,6 +243,32 @@ Rules for both modes:
 - Ship levels: `commits-only` (default) → `draft PR` → `PR + babysit to green`. `--ship` authorizes the top level; even then, the cook pushes only after the coordinator relays a PASS/PASS_WITH_CONCERNS verdict.
 - When a plan's PR merges while a sibling's PR is open on a hotspot file: notify the affected cook agent — `send_agent_prompt` "origin/main moved: rebase your branch, resolve conflicts preserving your intent, re-run affected checks." The cook agent owns its own rebase (it has the context).
 - Reviewer asks for structural change contradicting the plan → escalate to the owner; evidence-backed rebuttals are the agent's job.
+
+### Classification-based merge gate — degraded CI
+
+Use this gate only when the repo's CI cannot go green for reasons outside the lane's control: account-level Actions outages, billing or spending-limit job-cannot-start failures, or dead workflows. In that state the green-based merge gate is impossible by construction, so the gate shifts from green-based to classification-based. This is a per-repo, per-era posture, typically pre-production — never the fleet-wide default. It lapses as soon as green CI is reliably achievable again or the project ships to production.
+
+Every non-green or missing check on the exact head must be causally classified with inspectable evidence into exactly one class:
+
+- **INFRASTRUCTURE NOISE** — disclose prominently in the merge-ready report; non-blocking.
+- **LANE-CAUSED PRODUCT SIGNAL** — hard blocker until fixed and re-verified. No exceptions ever.
+
+There is no third class. **Unknown is not a classification** — it is unfinished investigation.
+
+Burden of proof:
+
+- Prefer positive proof wherever obtainable. Inference from absence-of-local-reproduction is the weakest acceptable evidence and must be disclosed as such.
+- **Timing physics**: compare status-posting timestamps against push time. If the pytest suite needs 694s but the failure posted 5min17s after push, workers provably never ran — positive proof of pre-worker failure, not inference.
+- **Simultaneity**: statuses posted one second apart with no prior pending statuses indicate a synthetic reporting path, such as pre-worker failure loops, not real lane execution.
+- **Flake reproduction stats**: repeated single-test runs on the exact head AND base — for example 10/10 head and 5/5 base passing — can prove non-determinism or lane-independence.
+- **Cache-artifact forensics**: coverage or build artifacts restored from remote cache can carry non-portable absolute paths. Check whether the failure is an artifact-contract failure rather than product behavior.
+- **Zero-overlap reasoning**: when a merge refresh brings in files with provably zero intersection with lane files and the first parent is the exact previously verified head, full re-verification is unnecessary; light validation plus merge-cleanliness proof suffices. State this reasoning explicitly in the report.
+
+The trust basis stays strict: verifier PASS or PASS_WITH_CONCERNS backed by local validation evidence is primary. External live checks such as CodeRabbit or advisory AI review still require full disposition — zero unaddressed substantive feedback. The classification gate never relaxes either requirement.
+
+Before merge-ready, every verifier concern, every confirmed flaky or pre-existing defect, and every residual uncertainty — including "exact failing step unknown" — must exist as a filed GitHub issue with evidence and a suggested direction. The merge-ready report must list exact issue URLs. A "zero concerns filed" claim requires explicit justification.
+
+The merge gate authority — orchestrator or owner — independently re-verifies every classification instead of trusting fleet assertions. Evidence must be inspectable: linked logs, timestamps, and reproduction stats, not claims. Disclose external review coverage limitations honestly; for example, "advisory review produced zero usable findings" means verification rests on the independent verifier alone.
 
 ### Babysit loop — cook-owned via `pr-review-loop`
 
