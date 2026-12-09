@@ -159,7 +159,7 @@ Check host availability (`list_hosts` / `paseo host ls`) before dispatching any 
 3. **Verify setup finished, not just started** — the worktree setup script may copy gitignored dirs (`plans/`) and install deps asynchronously. Confirm the plan dir exists AND its content matches the source (check a recently-edited file or a marker like `Red Team Review`) before spawning the agent.
    - If the plan dir is missing/incomplete: top up ONLY that one dir. **Never `rm` or bulk re-copy `plans/`** — the setup script owns it and may still be writing.
 4. `list_profiles` → materialize the chosen profile into `create_agent`'s `provider`/`settings`.
-5. `create_agent { title: "Cook: <slug>", workspaceId, provider, settings, labels: ["fleet:<program>", "plan:<slug>"], initialPrompt: <template below>, notifyOnFinish: true }`
+5. `create_agent { title: "Cook: <slug>", workspaceId, provider, settings, labels: {"fleet": "<program>", "plan": "<slug>"}, initialPrompt: <template below>, notifyOnFinish: true }`
    - `notifyOnFinish` stays **true even in owner-direct gate mode** — it is the coordinator's only guaranteed signal.
 6. **Cap 3 concurrent cook agents.** Stagger additional spawns; more parallel worktrees × the check suite = CPU/token contention.
 
@@ -178,7 +178,7 @@ Execute `plans/<slug>/plan.md` — all phases in order, per the phase files.
 
 ## Rules
 - Commit per phase (or coherent change group): conventional commits, lowercase imperative, no trailing period, no AI/tool references.
-- Before each commit run repo checks on affected projects: `bunx moon run <proj>:lint <proj>:test <proj>:build <proj>:format` (format last). If hooks fail on environment issues (missing prek etc.), run the suite manually and commit `--no-verify`; note it in the report.
+- Before each commit run the owner-confirmed check command for affected projects: `<resolved-check-command>` (resolved by the coordinator from `paseo.json` scripts or the owner-approved equivalent). If hooks fail on environment issues (missing prek etc.), run the suite manually and commit `--no-verify`; note it in the report.
 - Sign-off gates: at each owner-decision item, write a per-item disposition + your recommendation into the phase file, then STOP and report the sign-off list. Never apply gated changes unapproved.
 - Deviation rule: if evidence contradicts the plan (dead code, wrong counts, premise failure), deviate the minimum needed, record it, report it. A large premise break → stop and escalate instead.
 - Keep `status:` frontmatter and phase checkboxes in the plan files current — they are the durable state of record.
@@ -192,14 +192,14 @@ End each completed turn with: commits (sha + subject), per-phase summary, deviat
 
 ### Verifier prompt template (spawn after cook reports all phases complete)
 
-`create_workspace { mode: "checkout-branch", branch: "<cook branch>" }` — a clean checkout, then `create_agent` with `labels: ["fleet:<program>", "plan:<slug>", "role:verifier"]`:
+`create_workspace { isolation: "worktree", mode: "checkout-branch", branch: "<cook branch>" }` — a clean checkout, then `create_agent` with `labels: {"fleet": "<program>", "plan": "<slug>", "role": "verifier"}`:
 
 ```text
 You are an independent verifier with zero context. A cook agent claims branch `<branch>` fully implements `plans/<slug>/plan.md`. Run TWO passes.
 
 ## Pass 1 — plan adherence
 1. Read plan.md + all phase files (including Red Team Review).
-2. Run the repo check suite on affected projects: `bunx moon run <proj>:lint :test :build :format`.
+2. Run the owner-confirmed check command for affected projects: `<resolved-check-command>`.
 3. Adversarial review of `git diff origin/main...HEAD` vs plan intent. Flag: missing scope, silent extra scope, behavior drift the plan didn't authorize, skipped/weakened tests, false claims in the cook report, gated items applied without a recorded disposition.
 
 ## Pass 2 — code quality (same diff, reviewed as if the plan didn't exist)
@@ -274,11 +274,11 @@ Concurrent teardowns are safe: the sync uses rsync `-u` (mtime) so a stale copy 
 Fleet truth lives outside the coordinator. A new session rebuilds the board:
 
 1. `paseo workspace ls` → live `cook:` workspaces + worktree paths.
-2. `list_agents` (filter `labels: fleet:<program>` or by workspaceId) → agent status.
+2. `list_agents` → filter client-side by `labels.fleet == "<program>"` or by workspaceId → agent status.
 3. Per worktree: `git log origin/main..HEAD --oneline` + `git status` → commits, cleanliness.
 4. `gh pr list --state open` → open PRs + check status.
 5. Plan `status:` frontmatter + phase checkboxes → ground truth of progress.
-6. Resume: `send_agent_prompt` to live agents. Dead agent + live branch → `create_workspace { mode: "checkout-branch", branch }` + fresh agent briefed "resume from current state; plan files are the source of truth."
+6. Resume: `send_agent_prompt` to live agents. Dead agent + live branch → `create_workspace { isolation: "worktree", mode: "checkout-branch", branch }` + fresh agent briefed "resume from current state; plan files are the source of truth."
 
 ## 10. Gotchas (hard-won)
 
