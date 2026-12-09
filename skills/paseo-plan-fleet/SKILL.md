@@ -184,7 +184,7 @@ Execute `plans/<slug>/plan.md` — all phases in order, per the phase files.
 - Keep `status:` frontmatter and phase checkboxes in the plan files current — they are the durable state of record.
 - Do NOT push, do NOT open PRs, do NOT merge, do NOT force-push or rewrite history.
 <when --ship, replace the previous line with:>
-- Ship policy: when all phases pass checks **and the verifier verdict is PASS or PASS_WITH_CONCERNS**, push the branch and open a PR per repo conventions (paseo.json metadataGeneration.pullRequest + the PR template), referencing the verifier report path in the PR body. Then babysit it with the `pr-review-loop` skill — read `~/.config/devin/skills/pr-review-loop/SKILL.md` if it isn't in your catalog (needs `pr-review-respond`, same dir). Stay in the loop until DONE or BLOCKED and report the PR URL + the loop's completion report. NEVER merge — the owner merges.
+- Ship policy: when all phases pass checks **and the verifier verdict is PASS or PASS_WITH_CONCERNS**, push the branch and open a PR per repo conventions (paseo.json metadataGeneration.pullRequest + the PR template), referencing the verifier report path in the PR body. Then babysit it with the `pr-review-loop` skill resolved through this runtime's skill catalog; `pr-review-respond` must be available in the same runtime. If either skill is absent, stop and report the missing dependency instead of guessing a path. Stay in the loop until DONE or BLOCKED and report the PR URL + the loop's completion report. NEVER merge — the owner merges.
 
 ## Report
 End each completed turn with: commits (sha + subject), per-phase summary, deviations, sign-off list (if gated), verification results, follow-ups (production watch items, docs debt).
@@ -246,7 +246,7 @@ Rules for both modes:
 
 ### Babysit loop — cook-owned via `pr-review-loop`
 
-1. The cook agent babysits its own PR in-turn via `pr-review-loop` (skill at `~/.config/devin/skills/pr-review-loop/`; requires `pr-review-respond`, same runtime). Each round is `sleep` + its snapshot script — evaluate → fix → commit → push → reply until checks are green on the current head and no pending feedback. Default knobs; `--baseline=now` only if the owner wants pre-open feedback ignored.
+1. The cook agent babysits its own PR in-turn via `pr-review-loop`, resolved through the runtime skill catalog; `pr-review-respond` must be available in the same runtime. The coordinator verifies both before authorizing ship. Each round is `sleep` + its snapshot script — evaluate → fix → commit → push → reply until checks are green on the current head and no pending feedback. Default knobs; `--baseline=now` only if the owner wants pre-open feedback ignored.
 2. The loop's standing authorization covers per-round fix+push+reply — no per-comment re-approval. Its escalation list becomes coordinator dispatches: LOCKED findings, product/scope calls, merge conflicts, auth failures, unrelated CI red → loop exits **BLOCKED** with evidence.
 3. On `notifyOnFinish`, read the completion report: **DONE** → `ready-for-merge` → report to owner. **BLOCKED / max-rounds idle** → `needs-owner` or re-dispatch with changed scope — never resend the same "babysit" prompt.
 4. **Sibling merge on a hotspot is still coordinator work** — the loop only watches its own PR's head. Dispatch the rebase notice above via `send_agent_prompt`; it interleaves with the running loop.

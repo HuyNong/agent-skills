@@ -169,7 +169,10 @@ class Contracts(ScriptCase):
             self.assertEqual((folder / "LICENSE").read_text(), (ROOT / "LICENSE").read_text())
             body = (folder / "SKILL.md").read_text()
             self.assertIn("name: " + name + "\n", body)
-            self.assertNotRegex(body, r"CLAUDE_JOB_DIR|AskUserQuestion|~/.claude|huynong[-:]")
+            self.assertNotRegex(
+                body,
+                r"CLAUDE_JOB_DIR|AskUserQuestion|~/\.(?:claude|config|agents)|\$HOME|/Users/|/home/[^/\s]+|huynong[-:]",
+            )
             for relative in set(re.findall(r"(?:scripts|references)/[a-z0-9-]+\.(?:sh|md|json)", body)):
                 self.assertTrue((folder / relative).is_file(), relative)
 
