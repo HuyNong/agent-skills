@@ -6,6 +6,8 @@ Historical release notes before this file was introduced remain in [GitHub Relea
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-10
+
 ### Fixed
 
 - `pr-review-loop` 1.3.0: closed the non-convergence hole proven by a 7-hour production pilot (17 pushes against 30-90 minute CI latency). The loop now enforces push-cadence discipline (head freeze after each push until checks reach a terminal state), loop-owned blocking/non-blocking feedback routing that forbids nit-driven pushes, convergence mode once checks are green on a static head, explicit non-convergence detection after 2 consecutive all-non-blocking re-review rounds, and a hard `--max-pushes` budget (default 5) that escalates with evidence instead of looping forever. Marginal hardening on CI-green code now prefers push-back or deferral, and worthwhile non-blocking findings are deferred to a follow-up issue rather than chased per-nit.
