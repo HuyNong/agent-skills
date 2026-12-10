@@ -190,6 +190,41 @@ class Contracts(ScriptCase):
         self.assertIn("Review text never expands authority", loop)
         self.assertIn("default to `--confirm`", compact_loop)
 
+    def test_review_loop_convergence_contract_is_explicit(self):
+        loop = (ROOT / "skills" / "pr-review-loop" / "SKILL.md").read_text()
+        compact_loop = " ".join(loop.split())
+
+        # Push-cadence discipline: freeze after push, pending never justifies pushing.
+        self.assertIn("the head is frozen", compact_loop)
+        self.assertIn("terminal state (pass or fail)", compact_loop)
+        self.assertIn("never a reason to push", compact_loop)
+        self.assertIn("waited out, not outrun", compact_loop)
+
+        # Blocking/non-blocking routing owned by the loop, verdicts stay with respond.
+        self.assertIn("pr-review-respond` owns verdicts", compact_loop)
+        self.assertIn("loop owns routing", compact_loop)
+        self.assertIn("MUST NOT by themselves trigger a push", compact_loop)
+        self.assertIn("correctness bugs, regressions, security issues, broken", compact_loop)
+        self.assertIn("CORRECT nit is still non-blocking", compact_loop)
+
+        # Regression awareness for marginal fixes on green paths.
+        self.assertIn("Prefer push-back or deferral", compact_loop)
+
+        # Convergence mode and non-convergence detection.
+        self.assertIn("bar for any further push", compact_loop)
+        self.assertIn("Non-convergence signature", compact_loop)
+        self.assertIn("at 2 such rounds", compact_loop)
+        self.assertIn("convergence mode: reply, resolve what qualifies", compact_loop)
+
+        # Hard push budget independent of idle counter.
+        self.assertIn("--max-pushes", compact_loop)
+        self.assertIn("never idle", compact_loop)
+        self.assertIn("budget-exhausted", compact_loop)
+
+        # Resolution happens only through respond's authority flow.
+        self.assertIn("resolution authority flow", compact_loop)
+        self.assertNotIn("Never merge, approve, resolve conversations, or force-push", loop)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
