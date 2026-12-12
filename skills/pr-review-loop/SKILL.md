@@ -5,7 +5,7 @@ compatibility: Requires Bash 3.2+, git, jq, authenticated gh and network access.
 license: MIT
 metadata:
   author: HuyNong
-  version: "1.3.0"
+  version: "1.4.0"
 ---
 
 # PR review loop
@@ -74,6 +74,12 @@ Environment knobs:
   required context yields `pending`, never green. Contexts present on an
   earlier head but absent now also hold `ci` at `pending` — pushes re-register
   checks lazily, so a smaller check-set means CI is still warming up.
+- `PR_LOOP_CHECK_REQUIRE_ALL` (space-separated EREs) names contexts that must
+  EACH independently exist before `ci` may be green — unlike the regex above,
+  which can only express "at least one match exists". Use this when several
+  independent contexts are all mandatory (e.g. `^concourse-ci/status$
+  ^code-review$` when CI and the AI reviewer post independently). Missing
+  patterns are reported per-entry in `required_missing_patterns`.
 - `PR_LOOP_FEEDBACK_IGNORE` (ERE on author+body, case-insensitive; default
   `billing-blocked|auto-generated|rate.?limit`) parks bot admin notices under
   `.feedback.ignored` so they never enter `new`/`pending`.
