@@ -6,6 +6,13 @@ Historical release notes before this file was introduced remain in [GitHub Relea
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-12
+
+### Added
+
+- `pr-review-loop` 1.4.0: `PR_LOOP_CHECK_REQUIRE_ALL` — space-separated EREs where each pattern must independently match at least one present context before `ci` may be green, closing the conjunction hole in the single-regex `PR_LOOP_CHECK_REQUIRE` (which only expresses at-least-one-match semantics). Production evidence motivating this: an OCR reviewer context completed in 9 minutes while CI lane contexts registered only after 20+ minutes — with a single required regex satisfied by whichever context posted first, `ci` read green with mandatory evidence absent, and a gate escalated on a false premise. Missing patterns are reported per-entry in `required_missing_patterns`.
+
+
 ## [2.8.0] - 2026-12-10
 
 ### Fixed
