@@ -85,6 +85,12 @@ checks_json=$(jq -n --argjson s "$status_items" --argjson r "$run_items" \
 # time) must not read green from the first advisory context alone.
 ignore_re=${PR_LOOP_CHECK_IGNORE:-'^(WIP|CodeRabbit|coderabbit.*|qodo-code-review.*)$'}
 require_re=${PR_LOOP_CHECK_REQUIRE:-}
+require_all_raw=${PR_LOOP_CHECK_REQUIRE_ALL:-}
+if [ -n "$require_all_raw" ]; then
+  require_all_json=$(printf '%s' "$require_all_raw" | tr ' ' '\n' | jq -R . | jq -s 'map(select(length > 0))')
+else
+  require_all_json='[]'
+fi
 
 prev_meaningful='[]'
 if [ -n "$prev" ] && [ "$prev" != "--init" ] && [ -f "$prev" ]; then
@@ -93,16 +99,19 @@ fi
 
 ci_and_checks=$(jq -n --argjson all "$checks_json" \
   --arg ignore "$ignore_re" --arg require "$require_re" \
+  --argjson require_all "$require_all_json" \
   --argjson prev_meaningful "$prev_meaningful" '
   ([$all[] | select(.bucket == "skipping" or (.name | test($ignore; "i")))]) as $ignored
   | ([$all[] | select(.bucket != "skipping" and (.name | test($ignore; "i") | not))]) as $m
   | ([$m[].name] | map(select(. as $n | $prev_meaningful | index($n) | not))) as $gained
   | ([$prev_meaningful[] | select(. as $n | [$m[].name] | index($n) | not)]) as $expected_missing
   | ([$m[] | select(.name | test($require; "i"))] | length) as $req_found
+  | ([$require_all[] | select(. as $re | ([$m[] | select(.name | test($re; "i"))] | length) == 0)]) as $req_all_missing
   | {ci: (if any($m[]; .bucket == "fail" or .bucket == "cancel") then "red"
           elif any($m[]; .bucket == "pending") then "pending"
           elif ($expected_missing | length) > 0 then "pending"
           elif ($require != "" and $req_found == 0) then "pending"
+          elif ($req_all_missing | length) > 0 then "pending"
           elif ($m | length) == 0 then "none"
           else "green" end),
      checks: {
@@ -112,7 +121,8 @@ ci_and_checks=$(jq -n --argjson all "$checks_json" \
        skipping: ([$ignored[] | select(.bucket == "skipping")] | length),
        meaningful:        [$m[].name],
        expected_missing:  $expected_missing,
-       required_missing:  ($require != "" and $req_found == 0),
+       required_missing:  (($require != "" and $req_found == 0) or (($req_all_missing | length) > 0)),
+       required_missing_patterns: $req_all_missing,
        ignored:  [$ignored[] | {name, bucket, surface}],
        items:    [$m[] | select(.bucket != "pass") | {name, bucket, state, link, surface, desc}],
        names:    [$all[] | {name, bucket, surface}]}}')
