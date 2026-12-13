@@ -6,6 +6,8 @@ Historical release notes before this file was introduced remain in [GitHub Relea
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-13
+
 ### Added
 
 - `pr-review-loop` 1.5.0: `--critical-reserve` (default 2) — a small lifetime push allowance that unlocks only after the general `--max-pushes` budget is exhausted and only for critical-class findings, so a lane never ends with a known verified critical defect unfixed while the nit-chasing bound stays hard. Production evidence motivating this: a review loop on a heuristic-static-analyzer PR consumed its 5-push budget across early rounds (5% HIGH density), then the highest-value rounds arrived (24% HIGH density — real query-string bypass holes) with nothing left; the budget was severity-blind and first-come-first-served.
