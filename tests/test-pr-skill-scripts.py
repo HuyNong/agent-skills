@@ -225,6 +225,41 @@ class Contracts(ScriptCase):
         self.assertIn("resolution authority flow", compact_loop)
         self.assertNotIn("Never merge, approve, resolve conversations, or force-push", loop)
 
+    def test_review_loop_critical_reserve_contract_is_explicit(self):
+        loop = (ROOT / "skills" / "pr-review-loop" / "SKILL.md").read_text()
+        compact_loop = " ".join(loop.split())
+
+        # Split budget: general cap plus a critical-only reserve, both lifetime.
+        self.assertIn("--critical-reserve", compact_loop)
+        self.assertIn("critical reserve", compact_loop)
+
+        # Critical class is a verified sub-class of blocking: severe consequence
+        # on realistic inputs, never the reviewer severity label alone.
+        self.assertIn("critical", compact_loop)
+        self.assertIn("severe consequence", compact_loop)
+        self.assertIn("never the reviewer", compact_loop)
+
+        # Realistic-input routing test: hypothetical-only triggers downgrade
+        # correct findings to non-blocking hardening.
+        self.assertIn("realistic inputs", compact_loop)
+        self.assertIn("hypothetical", compact_loop)
+        self.assertIn("hardening", compact_loop)
+
+        # Guardrails and linters are not security boundaries.
+        self.assertIn("not a security boundary", compact_loop)
+
+        # Reserve gate: only critical findings may consume it, and ending the
+        # lane without known critical defects is its whole purpose.
+        self.assertIn("only a critical finding", compact_loop)
+
+        # The budget bounds pushes, never replies: terminal disposition pass
+        # must precede any budget-exhaustion escalation.
+        self.assertIn("bounds pushes, never replies", compact_loop)
+        self.assertIn("disposition pass", compact_loop)
+
+        # Completion report carries both counters.
+        self.assertIn("reserve", compact_loop.split("Completion report")[-1])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
