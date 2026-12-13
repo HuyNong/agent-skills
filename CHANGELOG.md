@@ -6,6 +6,13 @@ Historical release notes before this file was introduced remain in [GitHub Relea
 
 ## [Unreleased]
 
+### Added
+
+- `pr-review-loop` 1.5.0: `--critical-reserve` (default 2) — a small lifetime push allowance that unlocks only after the general `--max-pushes` budget is exhausted and only for critical-class findings, so a lane never ends with a known verified critical defect unfixed while the nit-chasing bound stays hard. Production evidence motivating this: a review loop on a heuristic-static-analyzer PR consumed its 5-push budget across early rounds (5% HIGH density), then the highest-value rounds arrived (24% HIGH density — real query-string bypass holes) with nothing left; the budget was severity-blind and first-come-first-served.
+- `pr-review-loop` 1.5.0: realistic-input routing test — blocking classification now requires impact on inputs that plausibly occur in the codebase as it exists or in normal operation; technically correct findings triggered only by hypothetical future patterns or adversarial author manipulation downgrade to non-blocking hardening, with explicit verification (grep for live instances) before accepting a blocking classification. Guardrails, linters, and CI checks are documented as not-security-boundaries: bypasses requiring adversarial authors are hardening, holes reachable through ordinary accident stay blocking.
+- `pr-review-loop` 1.5.0: terminal disposition pass — the budget bounds pushes, never replies; before any budget-exhaustion escalation the loop now completes a reply-only disposition pass over all pending feedback so escalation cites digested verdicts instead of raw review text.
+
+
 ## [2.9.0] - 2026-12-12
 
 ### Added
