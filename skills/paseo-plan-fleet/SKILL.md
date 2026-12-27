@@ -140,7 +140,105 @@ Knob rules:
 - **verifier** → same Devin default as cook; a different-family verifier is a deliberate opt-in (`--verify-profile`), never auto-picked.
 - **overlapping plans** → recommended merge order; serialize only if the owner says so.
 
-The matrix is a proposal, not a plan — the owner edits cells or approves it wholesale, then §3 runs. A plan added mid-run gets its own matrix row before spawning.
+#### Pre-grant field — `fleet-pregrant/v1`
+
+Every matrix row carries one pre-grant object per role before owner confirmation:
+
+```yaml
+preGrant:
+  schema: fleet-pregrant/v1
+  role: cook                    # cook | verifier
+  plan: <slug>
+  branch: <exact-branch>
+  workspace:
+    selector: own-worktree
+    workspaceId: null            # materialized at spawn
+    path: null                   # materialized at spawn; host-local path is acceptable for remote hosts
+    host: null                   # materialized at dispatch after host placement: local or serverId
+  expires: agent-end
+  permissionPosture: non-bypass # non-bypass | relaxed | bypass | unknown
+  enforcement: prompt-contract  # runtime-enforced only when the spawn mechanism actually consumes the manifest
+  derivedFrom:
+    mutationSurface:
+      - <phase-declared file/dir/glob>
+    ship: <true-or-false>
+    verificationTier: <Tier-S-or-Tier-M>
+    proofRef: null                 # Tier-M only: declared deterministic proof reference
+    proofGateId: null              # Tier-M only: durable owner proof-design gate id
+    externalEnvParked:
+      - <parked external-env item — informational, never granted>
+  capabilities:
+    - workspace.read
+    - workspace.write.own-worktree
+    - workspace.command.execute
+    - git.fetch.readonly
+    - git.commit.own-branch      # cook only
+    - git.push.own-branch        # cook only, and only when ship=true
+    - github.pr.work-own         # cook only, and only when ship=true
+  constraints:
+    workspace: own worktree only; no cross-worktree or host writes
+    plan: plan-file writes for the owning plan slug only
+    command: invoke from the own worktree; no secrets, staging, production, or external-env access
+    network: only dependency/package, VCS, PR, and test endpoints implied by the plan and other capabilities; no general egress
+    git.push.own-branch: exact branch only; non-force; no ref deletion or remote administration; only after the row's ship gate is satisfied (Tier-S final verifier PASS/PASS_WITH_CONCERNS, or Tier-M declared deterministic proof satisfied at the exact head; the Tier-M proof-design fast gate remains owner/merge-side under the existing tier rules)
+    github.pr.work-own: own PR only; never merge, approve, or use admin authority
+```
+
+Capabilities are always interpreted subject to `constraints` and the never-pregranted boundary. `workspace.command.execute` is the ability to invoke commands, not permission for every effect those commands can theoretically cause: git commit, push, and PR mutation require the corresponding explicit capability; network use and deletion/write effects remain bounded by `constraints` and `workspace.write.own-worktree`. A broad capability never expands to force operations, outside-worktree effects, external environments, self-escalation, merge/admin authority, or any other explicitly denied action.
+
+The `fleet-pregrant/v1` capability vocabulary is closed: an owner may narrow or remove capabilities at confirmation/amendment, but may not invent custom capability names inside v1. A genuinely new capability class requires a schema revision or an explicit owner escalation outside the pre-grant mechanism.
+
+| Role | Required capabilities |
+|---|---|
+| cook, commits-only | `workspace.read`, `workspace.write.own-worktree`, `workspace.command.execute`, `git.fetch.readonly`, `git.commit.own-branch` |
+| cook, `--ship` | commits-only set plus `git.push.own-branch`, `github.pr.work-own` |
+| verifier | `workspace.read`, `workspace.write.own-worktree`, `workspace.command.execute`, `git.fetch.readonly` — never commit, push, or PR capabilities |
+
+Semantics:
+
+1. `mutationSurface` is derivation and audit evidence, not an enforceable per-path shell allowlist. Do not narrow filesystem authority to the listed paths: compile-required neighboring files and report/plan updates are legitimate in-worktree deviations. Composite shell commands are effectively infinite in form, so class-based or shape-based command grants cannot honestly cover them.
+2. `workspace.read` means reading the agent's own worktree, including plan/report copies placed there by the control plane. It is not blanket host filesystem or source-checkout read authority, though ordinary runtime/toolchain reads outside the worktree are inseparable side effects of executing commands.
+3. `workspace.write.own-worktree` is intentionally broad inside the isolated worktree because the worktree is the honest blast-radius/ownership boundary. It is not a hardened security sandbox by itself. It does not extend to the source checkout, sibling worktrees, host caches manipulated directly, or any external system. Ordinary package-manager/toolchain cache side effects are covered only as side effects of allowed commands; direct cache or host cleanup is outside scope.
+4. `workspace.command.execute` covers ordinary shell utilities, composite commands, interpreters, package managers, build tools, and test runners invoked from the agent's own worktree. It is scoped invocation ability, not blanket host-shell authority. Interpreter-class authority is broad by nature; do not pretend that naming `python3` or `go run` separately makes it narrow. It never includes secrets, staging, production, or external-env access.
+5. `git.fetch.readonly` means ordinary remote ref/object reads needed for diff/integration awareness. `git fetch` may update the local object database and remote-tracking refs, but it must not mutate the lane branch or worktree content; it never includes pushing.
+6. `git.push.own-branch` and `github.pr.work-own` exist only for a cook row whose owner-confirmed `ship` value is true. Verifier rows never carry them.
+7. For verifier rows, `workspace.write.own-worktree` is scoped by role to verification evidence, test artifacts, and the verdict report. Product-source mutation is outside the verifier role even though the worktree is the blast-radius/ownership boundary; findings go back to the cook.
+8. `github.pr.work-own` covers create/update/babysit/reply/disposition work on the PR for the exact branch, including resolution only when the composed `pr-review-respond` authority flow authorizes it. It never includes merge, approve, repository admin, branch protection, or actions on another plan's PR.
+9. No capability authorizes reading, copying, or exporting credentials. Git/PR capabilities mean use the runtime's already-available forge authentication when present; missing or insufficient auth is a stop/report condition, not permission to hunt for tokens.
+10. `expires: agent-end` means the grant is bound to one materialized agent/workspace pairing and is not transferable. A replacement/recovery agent receives a freshly materialized copy derived from the current owner-approved matrix row, including any approved amendments; widening it requires owner-approved matrix amendment.
+
+The following are never in a pre-grant: force-adding gitignored paths (`git add -f`), hook bypasses (`--no-verify`), force-push or history rewrite, writes/deletes outside the agent's own worktree, secrets/staging/production/external-env access, permission or mode self-escalation, merge/approve/admin actions, or blanket host-shell authority.
+
+“Never in a pre-grant” does not mean “never possible.” It means these cannot be silently pre-authorized as standing lane authority. If one becomes necessary, it is an explicit owner escalation with the reason stated, under the force-operations rule in §5.
+
+Compute each pre-grant deterministically:
+
+1. **Extract mutation surface** from every phase file's file list/steps plus red-team corrections. Record paths/globs in `derivedFrom.mutationSurface`. Do not treat this as exhaustive or as a path firewall.
+2. **Extract external-environment needs** from the preflight parking lot and record them in `externalEnvParked` as informational denials. Entries are names/categories only, never secret values or credentials. If the plan cannot complete without those items, keep the affected phase gated/held for the owner rather than encoding access.
+3. **Select role baseline** from the role table above.
+4. **Record ship and verification tier** exactly as confirmed in the matrix. Tier-S push authority is verifier-gated; Tier-M substitutes the declared deterministic proof for push authority and keeps its proof-design fast gate owner/merge-side. Never require a verifier verdict for a lane whose tier omits the verifier. Tier-M rows require non-null `proofRef` and `proofGateId`; both are null for Tier-S. The proof-design fast gate is an owner decision at the PR/merge side (or before commits-only completion), not a judgment the control plane supplies. The owner-confirmed matrix records tier and criteria evidence; an implementer that hits unexpected complexity upgrades immediately under the escape hatch and the control plane reconciles that conservative upgrade. The control plane may veto a lane's tier or upgrade it toward higher scrutiny at any point because both only add verification, but it must not downgrade or reclassify a lane toward less scrutiny through its own judgment. Once running, a lane finishes at that tier or upgrades; scrutiny reduction is owner territory, and ambiguity about eligibility is an owner escalation.
+5. **Add ship capabilities** only when the owner-confirmed matrix row has `--ship`; otherwise omit push/PR capabilities entirely.
+6. **Materialize permission posture per role** from the actual selected cook/verifier profile/provider/settings and spawn-time mode/options before owner confirmation. Do not infer posture from provider reputation. If either role cannot be determined, show `unknown` for that role and make the owner decide whether proceeding is acceptable; never present unknown as non-bypass.
+
+The owner may narrow or reject capabilities at matrix confirmation, but the coordinator may not widen them mid-flight. A newly discovered need outside the grant is either an owner-approved matrix amendment or an escalation; it is never silently absorbed. An approved amendment produces a new matrix/pre-grant fingerprint in the coordination record and must be transmitted to affected agents before they rely on it; the old embedded prompt copy does not mutate retroactively.
+
+Bypass removes mediation; it is not a scoped grant.
+
+Posture values: `non-bypass` means ordinary mediated execution with no bypass or relaxed-auto-accept setting detected in the materialized profile/settings or spawn-time mode/options. `relaxed` means still mediated but broader than the default mediated posture (for example auto-accepting a class of operations); disclose the exact materialized setting responsible. The provider `accept-edits` mode is `relaxed`: it auto-accepts edit-class operations but remains mediated and may still emit permission prompts outside them, so it is neither `non-bypass` nor `bypass`. `bypass` means provider/runtime bypass mode; permission mediation is removed. `unknown` means materialized settings do not expose enough information to classify the posture; never display it as non-bypass.
+
+The recommendation/default remains the strongest appropriate **non-bypass** profile. `permissionPosture` is visible per role in the matrix, not hidden inside a profile. Never recommend bypass merely because it avoids permission friction; friction is evidence to improve derivation or scope. For irreversible, contract-delta, money, or security paths, recommend supervised non-bypass. If the owner explicitly chooses bypass anyway, the dispatch record must call that a risk acceptance and state who approved it. In bypass mode the pre-grant remains useful as audit/prompt scope but is not a mediation control; the operative controls are worktree isolation, exact branch/PR boundaries, verification, and owner-only merge. Present the unattended-operation trade-off honestly: non-bypass preserves mediation but, because the manifest is prompt-contract today, the provider may still emit permission prompts; bypass can avoid prompts only by removing mediation. The operator chooses consciously per plan; the skill does not silently choose either horn.
+
+The Paseo CLI currently exposes no spawn-time permission-manifest flag, so current `preGrant` objects are prompt-contract, not runtime enforcement. They are embedded in the initial prompt and recorded in the coordination record as binding operator/agent discipline. This moves permission authority to launch and removes repeated owner adjudication for in-scope work, but it does not guarantee that a non-bypass provider will never emit a runtime permission prompt. Use `runtime-enforced` only when the actual spawn mechanism consumes the exact manifest; do not invent or imply a `create_agent` field today. Bypass is never a runtime-enforced mediation claim: when mediation is removed, the manifest is audit/prompt scope even if it was attached faithfully.
+
+Zero-runtime-prompt claims are posture-dependent. `runtime-enforced` non-bypass execution may claim them for capabilities the runtime truly enforces. Explicit `bypass` execution has no prompts because mediation was removed, and that is a risk acceptance rather than a scoped-grant success. `prompt-contract` non-bypass execution may claim only that owner adjudication moved to launch; it must not claim zero provider prompts. `prompt-contract` relaxed execution may reduce prompts inside its disclosed auto-accept classes, but it cannot claim zero prompts outside them.
+
+Cross-contract note: automation-side permission manifests such as `plan-lane-permissions/v1` use program-list shapes — allowed programs, git subcommand allow-lists — as informational scope contracts validated at spawn and embedded in prompts. `fleet-pregrant/v1` normatively prefers capability-shaped scope because composite shell commands and interpreter invocations defeat program enumeration as a boundary; program-list manifests remain useful as informational scope and audit evidence. Neither schema is runtime enforcement today: both are prompt-contract/operator discipline unless a future spawn mechanism actually consumes the exact manifest.
+
+For owner confirmation, the summary matrix must include at least: plan, risk signals, verification tier (and Tier-M proof reference/gate id when applicable), cook/verifier profiles, role-specific permission postures, gate mode, ship level, merge order/hotspots, parked external-env items, and a pre-grant capability digest. The full per-role `preGrant` objects must be shown or included in the confirmation artifact; hiding them in a file the owner did not see is not informed confirmation. A capability digest may use compact role baselines such as `cook: baseline+ship` / `verifier: baseline`, but any owner narrowing or omitted baseline capability must be shown explicitly.
+
+The matrix is a proposal, not a plan — the owner edits cells or approves it wholesale, then §3 runs. A plan added mid-run gets its own matrix row before spawning. Edits to permission posture/capabilities must be explicit and carried into the dispatch record.
+
+The `Launch row` section of the coordination record is the durable dispatch report for the plan. It must include the confirmed matrix fingerprint, owner confirmation reference, exact role pre-grants, materialized workspace bindings, selected profile/provider/settings/spawn-mode summaries, role-specific permission postures, enforcement values, ship/gate/tier choices, parked external-env items, and the never-pregranted reminder. If either role posture is `bypass` or `relaxed`, the first line of the permission portion must say so prominently and identify the explicit owner selection, the reason given, and the mediation/risk trade-off accepted. If either is `unknown`, the row is not automation-ready until the owner consciously accepts that uncertainty. If enforcement is `prompt-contract`, do not describe the agent as “sandboxed to” or “restricted by” the manifest as though the runtime enforces it; use “scoped by contract” or equivalent honest wording.
 
 ## Multi-host execution — remote execution hosts
 
@@ -170,8 +268,9 @@ Check host availability (`list_hosts` / `paseo host ls`) before dispatching any 
 3. **Verify setup finished, not just started** — the worktree setup script may copy gitignored dirs (`plans/`) and install deps asynchronously. Confirm the plan dir exists AND its content matches the source (check a recently-edited file or a marker like `Red Team Review`) before spawning the agent.
    - If the plan dir is missing/incomplete: top up ONLY that one dir. **Never `rm` or bulk re-copy `plans/`** — the setup script owns it and may still be writing.
 4. `list_profiles` → materialize the chosen profile into `create_agent`'s `provider`/`settings`.
-5. `create_agent { title: "Cook: <slug>", workspaceId, provider, settings, labels: {"fleet": "<program>", "plan": "<slug>"}, initialPrompt: <template below>, notifyOnFinish: true }`
-   - `notifyOnFinish` stays **true even in owner-direct gate mode** — it is the coordinator's only guaranteed signal.
+5. `create_agent { title: "Cook: <slug>", workspaceId, provider, settings, labels: {"fleet": "<program>", "plan": "<slug>"}, initialPrompt: <template below>, notifyOnFinish: true }` — do **not** invent a permission-manifest parameter on `create_agent`; until a runtime field exists, embed the exact materialized pre-grant in `initialPrompt` and record it in the coordination record.
+   - `notifyOnFinish` stays **true even in owner-direct gate mode** — it is one control-plane signal/input, not the only authoritative state source.
+   - Materialize `workspace.workspaceId`, `workspace.path`, and `workspace.host` at dispatch/spawn time. Matrix/confirmation objects may carry nulls because placement does not exist yet; dispatch records and prompt copies use the materialized object once known. Record materialization alongside, not by rewriting, the owner-confirmed logical matrix fingerprint. For a remote host, record the host-local path as opaque evidence; do not imply the control plane can write through it.
 6. **Cap 3 concurrent cook agents.** Stagger additional spawns; more parallel worktrees × the check suite = CPU/token contention.
 
 ### Cook prompt template
@@ -187,6 +286,11 @@ Execute `plans/<slug>/plan.md` — all phases in order, per the phase files.
 - Critical corrections: <2–4 bullets copied from the findings>
 - File-ownership boundaries: <overlapping files owned by other plans — do not touch; from preflight scan>
 
+## Scoped pre-grant
+<materialized cook preGrant YAML object — exact owner-confirmed object with workspaceId/path/host materialized>
+
+This pre-grant is a launch-approved scope boundary. Stay inside its capabilities and constraints. If evidence requires an action outside it, stop and report instead of expanding your own authority. Its `enforcement` value tells you whether it is runtime-enforced or prompt-contract discipline; do not assume prompt-contract is a mechanical sandbox.
+
 ## Rules
 - Commit per phase (or coherent change group): conventional commits, lowercase imperative, no trailing period, no AI/tool references.
 - Before each commit run the owner-confirmed check command for affected projects: `<resolved-check-command>` (resolved by the coordinator from `paseo.json` scripts or the owner-approved equivalent). If hooks fail on environment issues (missing prek etc.), run the suite manually and stop with the hook failure evidence. Use `--no-verify` only when the owner explicitly approves a hook bypass for that commit; record the approval, manual-suite result, and reason in the report.
@@ -195,7 +299,7 @@ Execute `plans/<slug>/plan.md` — all phases in order, per the phase files.
 - Keep `status:` frontmatter and phase checkboxes in the plan files current — they are the durable state of record.
 - Do NOT push, do NOT open PRs, do NOT merge, do NOT force-push or rewrite history.
 <when --ship, replace the previous line with:>
-- Ship policy: when all phases pass checks **and the verifier verdict is PASS or PASS_WITH_CONCERNS**, push the branch and open a PR per repo conventions (paseo.json metadataGeneration.pullRequest + the PR template), referencing the verifier report path in the PR body. Then babysit it with the `pr-review-loop` skill resolved through this runtime's skill catalog; `pr-review-respond` must be available in the same runtime. If either skill is absent, stop and report the missing dependency instead of guessing a path. Stay in the loop until DONE or BLOCKED and report the PR URL + the loop's completion report. NEVER merge — the owner merges.
+- Ship policy: when all phases pass checks **and the row's verification gate is satisfied**, push the branch and open a PR per repo conventions (paseo.json metadataGeneration.pullRequest + the PR template), referencing the verifier/proof report path in the PR body. For Tier-S the gate is verifier PASS or PASS_WITH_CONCERNS bound to the exact completion head. For Tier-M it is the declared deterministic proof satisfied at the exact head before push; the proof-design fast gate remains owner/merge-side, and no verifier verdict exists to wait for. Then babysit it with the `pr-review-loop` skill resolved through this runtime's skill catalog; `pr-review-respond` must be available in the same runtime. If either skill is absent, stop and report the missing dependency instead of guessing a path. Stay in the loop until DONE or BLOCKED and report the PR URL + the loop's completion report. NEVER merge — the owner merges.
 
 ## Report
 End each completed turn with: commits (sha + subject), per-phase summary, deviations, sign-off list (if gated), verification results, follow-ups (production watch items, docs debt).
@@ -207,6 +311,11 @@ End each completed turn with: commits (sha + subject), per-phase summary, deviat
 
 ```text
 You are an independent verifier with zero context. A cook agent claims branch `<branch>` fully implements `plans/<slug>/plan.md`. Run TWO passes.
+
+## Scoped pre-grant
+<materialized verifier preGrant YAML object — exact owner-confirmed object with workspaceId/path/host materialized; no commit, push, or PR capabilities>
+
+This pre-grant is a launch-approved scope boundary. Stay inside its capabilities and constraints. If evidence requires an action outside it, stop and report instead of expanding your own authority. Its `enforcement` value tells you whether it is runtime-enforced or prompt-contract discipline; do not assume prompt-contract is a mechanical sandbox.
 
 ## Pass 1 — plan adherence
 1. Read plan.md + all phase files (including Red Team Review).
@@ -222,7 +331,7 @@ You are an independent verifier with zero context. A cook agent claims branch `<
 Verdict PER PASS: PASS / PASS_WITH_CONCERNS / FAIL with per-item evidence (file:line). Do NOT fix anything. Write the report to `plans/<slug>/reports/verify-<date>.md` and return it in your reply.
 ```
 
-Verifier FAIL/concerns → coordinator relays findings to the cook agent via `send_agent_prompt` (it has the context to fix), then re-verifies the delta.
+Verifier FAIL/concerns → the control plane handles them through the `verdict-relay/` transition to the cook agent (it has the context to fix) and the `reverify/` transition for delta verification. If code changes after findings, the verdict is not final until delta re-verification.
 
 ### Proportional verification tiers — Tier-M / Tier-S
 
@@ -234,7 +343,7 @@ Tier-M requires ALL THREE hard criteria. No partial qualification:
 2. **Proof** — verification is mechanically deterministic: it passes or fails without judgment. Example: run the hardened test 30 times plus mutation-proof that it still fails when broken. If evaluating evidence requires judgment, it is not Tier-M.
 3. **Isolation** — no interaction effects with the surrounding system. Path-format semantics, ordering dependencies, cache-artifact contracts, and floor/threshold coupling all count as interaction effects and disqualify Tier-M regardless of diff size.
 
-Tier-M process: single agent implements and produces the deterministic proof → PR → babysit → fast gate. The independent-verifier spawn is omitted. Compensation control: the gate authority must review the PROOF DESIGN, not merely the proof results. "Is this proof even the right proof" is precisely what an adversarial verifier would have caught, and it is the main thing Tier-M trades away. The gate must be able to say no when the proof is vacuous or misaimed.
+Tier-M process: single agent implements and produces the deterministic proof → PR → babysit → owner proof-design fast gate. The independent-verifier spawn is omitted. Compensation control: the owner/gate authority must review the PROOF DESIGN at the PR/merge side (or before commits-only completion), not merely the proof results; the control plane never supplies that judgment. "Is this proof even the right proof" is precisely what an adversarial verifier would have caught, and it is the main thing Tier-M trades away. The gate must be able to say no when the proof is vacuous or misaimed.
 
 Tier-S is the default for everything else: product logic, contracts, security surface, shared infrastructure, or ANY failed Tier-M criterion. When in doubt, Tier-S.
 
@@ -242,7 +351,7 @@ Mandatory escape hatch: an implementer working under Tier-M who hits unexpected 
 
 Diff size is not the criterion — judgment surface is. Real anti-pattern: adding `relative_files = true` to coverage config is a one-line diff, but correctness requires `[paths]` mapping analysis and interacts with coverage-floor extraction — small diff, Tier-S judgment surface. Conversely, a 200-line test-only change with a deterministic proof can be honest Tier-M.
 
-The controller assigns the tier at lane dispatch and records the criteria evaluation explicitly: which of 1/2/3 passed and why. The orchestrator may veto or upgrade the tier at any point. Upgrading is never wrong; downgrading mid-flight is forbidden — once a lane is running at a tier, it finishes at that tier or upgrades, never downgrades.
+The owner-confirmed matrix records the tier and criteria evaluation explicitly: which of 1/2/3 passed and why. The control plane may veto a lane's tier or upgrade it toward higher scrutiny at any point because both directions only ever add verification; it must not downgrade or reclassify a lane toward less scrutiny through its own judgment. Once a lane is running at a tier, it finishes at that tier or upgrades, never downgrades. Any reduction of scrutiny or ambiguity about tier eligibility is owner territory.
 
 ## 4. Gate protocol
 
