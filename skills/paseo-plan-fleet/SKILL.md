@@ -5,7 +5,7 @@ compatibility: Requires the Paseo CLI and daemon with worktree-capable agents.
 license: MIT
 metadata:
   author: HuyNong
-  version: "2.5.2"
+  version: "2.6.0"
 ---
 
 # Plan Fleet
@@ -50,7 +50,7 @@ Knobs (fleet stage):
 
 ## 0. Forge — in-session subagents, no worktrees
 
-Runs in the coordinator's own session via `run_subagent`. Nothing pushes, no Paseo workspaces — the only durable output is `plans/<slug>/` dirs in the source checkout.
+Runs in an attended planning session via `run_subagent`. Nothing pushes, no Paseo workspaces — the only durable output is `plans/<slug>/` dirs in the source checkout.
 
 ### 0.1 Intake — lock the outcome
 
@@ -104,9 +104,9 @@ Refuse to spawn until all hold:
 
 ### Fleet coordination record
 
-For each launched plan, maintain a durable coordination record. The default manual-mode location is `plans/<slug>/reports/fleet-coordination.md` in the source checkout, created when the launch matrix is confirmed. It is operational fleet state, not a product artifact.
+For each launched plan, maintain a durable coordination record. The default manual-mode location is `plans/<slug>/reports/fleet-coordination.md` in the source checkout, created when the launch matrix is confirmed. It is operational fleet state, not a product artifact, and not something a cook is instructed to commit merely because it exists.
 
-The record has three minimum sections: `Launch row` (canonical confirmed matrix text; its SHA-256 matrix fingerprint; owner confirmation source/time; plan, branch, cook/verifier profile/provider/model/settings/spawn-mode summaries, role permission postures, ship/gate/tier choices, merge-order/hotspot notes; and active executor mode/identity), `Transition receipts` (append-only, keyed by transition key, with evidence/action/delivery/result/time), and `Owner decisions and escalations`. An automation orchestrator may use its own durable store instead of this file only when the same fields are durable, inspectable, and attributable to the owning plan. In-session memory and chat history never qualify.
+The record has three minimum sections: `Launch row` (canonical confirmed matrix text including the exact role pre-grant objects; the SHA-256 digest of that canonical text as the matrix fingerprint; owner confirmation source/time; plan, branch, cook/verifier profile/provider/model/settings/spawn-mode summaries, role permission postures, ship/gate/tier choices, merge-order/hotspot notes; and active executor mode/identity), `Transition receipts` (append-only, keyed by transition key, with evidence reference, action taken, message delivery/`activeTurnBehavior` when a message was sent, result, and timestamp), and `Owner decisions and escalations` (gate decisions, premise/risk escalations, owner verdicts, and notification evidence). An automation orchestrator may use its own durable store instead of this file only when the same fields are durable, inspectable, and attributable to the owning plan. In-session memory, chat history, and transient database rows that cannot survive process replacement never qualify. Manual mode may maintain this file directly; automation mode may maintain its equivalent store; both modes use the same required fields.
 
 The record is a receipt and audit log, not a replacement for stronger external truth. If it conflicts with git, forge, Paseo, or plan-file evidence, investigate and reconcile the conflict rather than overwriting reality. Do not run manual and automation executors actively against the same plan at the same time: handoff means the old executor stops acting before the new executor starts. This is a protocol rule, not a claim that the markdown file implements distributed locking.
 
@@ -238,7 +238,7 @@ For owner confirmation, the summary matrix must include at least: plan, risk sig
 
 The matrix is a proposal, not a plan — the owner edits cells or approves it wholesale, then §3 runs. A plan added mid-run gets its own matrix row before spawning. Edits to permission posture/capabilities must be explicit and carried into the dispatch record.
 
-The `Launch row` section of the coordination record is the durable dispatch report for the plan. It must include the confirmed matrix fingerprint, owner confirmation reference, exact role pre-grants, materialized workspace bindings, selected profile/provider/settings/spawn-mode summaries, role-specific permission postures, enforcement values, ship/gate/tier choices, parked external-env items, and the never-pregranted reminder. If either role posture is `bypass` or `relaxed`, the first line of the permission portion must say so prominently and identify the explicit owner selection, the reason given, and the mediation/risk trade-off accepted. If either is `unknown`, the row is not automation-ready until the owner consciously accepts that uncertainty. If enforcement is `prompt-contract`, do not describe the agent as “sandboxed to” or “restricted by” the manifest as though the runtime enforces it; use “scoped by contract” or equivalent honest wording.
+The `Launch row` section of the coordination record is the durable dispatch report for the plan. An orchestrator may mirror it to an owner-visible surface, but the minimum fields live in the coordination record/store. It must include the confirmed matrix fingerprint, owner confirmation reference, exact role pre-grants, materialized workspace bindings, selected profile/provider/settings/spawn-mode summaries, role-specific permission postures, enforcement values, ship/gate/tier choices, parked external-env items, and the never-pregranted reminder. If either role posture is `bypass` or `relaxed`, the first line of the permission portion must say so prominently and identify the explicit owner selection, the reason given, and the mediation/risk trade-off accepted. If either is `unknown`, the row is not automation-ready until the owner consciously accepts that uncertainty. If enforcement is `prompt-contract`, do not describe the agent as “sandboxed to” or “restricted by” the manifest as though the runtime enforces it; use “scoped by contract” or equivalent honest wording.
 
 ## Multi-host execution — remote execution hosts
 
@@ -500,7 +500,7 @@ The merge gate authority — orchestrator or owner — independently re-verifies
 3. On `notifyOnFinish` or the next reconcile cycle, read the completion report. **DONE** plus the control plane's independent convergence evidence is input to `converged/<pr-head-sha>`; the loop finishing must not by itself mark `ready-for-merge` or notify the owner. **BLOCKED / max-rounds idle** → `needs-owner` or re-dispatch with changed scope — never resend the same "babysit" prompt.
 4. **Sibling merge on a hotspot is still coordinator work** — the loop only watches its own PR's head. Dispatch the integration-assessment notice above via `send_agent_prompt`; it interleaves with the running loop.
 5. Commits-only plans skip this stage — no PR, no loop.
-6. The loop already encodes the hard rules: never merge, approve, resolve conversations, or force-push.
+6. The loop already encodes the hard rules: never merge, approve, or force-push; thread resolution is allowed only through `pr-review-respond`'s resolution authority flow.
 
 ## 7. Dependency scheduling
 

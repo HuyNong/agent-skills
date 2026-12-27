@@ -6,6 +6,10 @@ Historical release notes before this file was introduced remain in [GitHub Relea
 
 ## [Unreleased]
 
+### Added
+
+- `paseo-plan-fleet` 2.6.0: coordinator control-plane decomposition — one reconcile protocol now supports both persistent attended/manual coordination and stateless orchestrator cycles. Launch matrices carry `fleet-pregrant/v1` role-scoped pre-grants derived from each plan's mutation surface, with explicit permission-posture disclosure and honest prompt-contract-versus-runtime-enforcement boundaries. Lifecycle events (verifier spawn/gate/verdict/ship-or-completion/re-verification/sibling-main movement/convergence/close-out) are specified as idempotent external-state transitions, judgment redirects and force operations remain owner escalations, and merge-ready convergence must be emitted through an owner-visible notification channel. The change responds to fleet pilot evidence that permission round-trips do not decay and convergence had no notification path, and to production automation pressure toward bypass mode: bypass remains an explicit per-plan risk acceptance, never the silent default, because it removes mediation rather than scoping it.
+
 ## [2.11.0] - 2026-12-27
 
 ### Security
