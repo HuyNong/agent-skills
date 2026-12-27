@@ -113,7 +113,7 @@ The record is a receipt and audit log, not a replacement for stronger external t
 ## 2. Preflight scan (once per program)
 
 1. **File-overlap scan** — collect "Related Code Files"/file lists from every phase file of every plan, intersect across plans. Overlaps → warn the owner AND inject ownership boundaries into both prompts ("files X–Y are owned by plan Z — do not touch"). Owner decides whether to serialize.
-2. **Shared-hotspot files** — files that collide even without plan-level overlap: `go.mod`/`go.sum`, changelogs, docs indexes, workspace manifests, migration sequences. Two plans touching them → declare merge order upfront and arm the rebase protocol (§6).
+2. **Shared-hotspot files** — files that collide even without plan-level overlap: `go.mod`/`go.sum`, changelogs, docs indexes, workspace manifests, migration sequences. Two plans touching them → declare merge order upfront and arm integration assessment; any rebase/history rewrite requires explicit owner sign-off (§§5–6).
 3. **External-env parking lot** — scan plans for staging/prod access, secrets, env profiles, seed data, Grafana/baseline windows. Worktrees cannot reach these (gitignored env, no credentials). Enumerate them as owner items at kickoff — never let an agent discover them mid-flight.
 4. **Dependency graph** — see §7.
 5. **Launch matrix** — compute per-plan knobs (below), present to the owner, **wait for confirmation**. Record the confirmed matrix — it IS the authority scope for the run; act inside it, escalate outside it.
@@ -127,7 +127,7 @@ Never spawn on an unconfirmed matrix. Score each plan from evidence in its files
 | Destructive ops (delete pkg/table, rm, migration) | phase steps | irreversibility → supervised profile + commits-only |
 | Contract deltas (proto, GraphQL, HTTP wire, public API) | delta tables, phase steps | breaking surface → commits-only + owner-direct gate |
 | Money/security path (payment, auth, secrets, keys) | file paths, plan goal | risk tier → strongest profile |
-| Shared-hotspot files (go.mod, changelog, shared pkg) | overlap scan | merge conflict → merge order + rebase protocol |
+| Shared-hotspot files (go.mod, changelog, shared pkg) | overlap scan | merge conflict → merge order + integration assessment/owner signoff |
 | Sign-off item count | decision tables in plan | ≥5 → suggest `--gate relay` batch |
 | External-env needs (staging, seeds, baselines) | phase steps | parked owner items; those phases stay gated |
 | Phase count · file count · LOC estimate | plan size | blast radius → profile tier + verifier depth |
@@ -305,7 +305,7 @@ This pre-grant is a launch-approved scope boundary. Stay inside its capabilities
 End each completed turn with: commits (sha + subject), per-phase summary, deviations, sign-off list (if gated), verification results, follow-ups (production watch items, docs debt).
 ```
 
-### Verifier prompt template (spawn after cook reports all phases complete)
+### Verifier prompt template (Tier-S; spawn after cook reports all phases complete)
 
 `create_workspace { isolation: "worktree", mode: "checkout-branch", branch: "<cook branch>" }` — a clean checkout, then `create_agent` with `labels: {"fleet": "<program>", "plan": "<slug>", "role": "verifier"}`:
 
@@ -389,21 +389,82 @@ Interrupt semantics are safe to exploit: an interrupt carries earlier agent-queu
 
 Do not interrupt everything. Interrupts have real cost because they cut a turn. This discipline exists precisely so interrupt stays cheap-but-rare. If everything is urgent, nothing is.
 
-## 5. While cooking
+## 5. While cooking — reconcile external state
 
-- **Permission requests** surface via notifyOnFinish → relay to the owner; don't resolve them yourself.
+The coordinator is a reconcile loop over external state. Manual mode runs the same loop continuously from an attended session; automation mode runs it once per orchestrator cycle. A 10-minute cadence is sufficient because transitions are triggered by durable evidence rather than memory of having just acted. In-session memory is never authoritative.
+
+External state sources are: Paseo workspace/agent inventory, status, timelines, and message-delivery state; git refs/worktrees and plan files/reports where reachable; forge PR, check, review, and merge state; the declared owner-decision input; owner-visible notification/escalation channel state where inspectable; and the fleet coordination record. Fleet membership is rebuilt from `fleet`/`plan` labels and durable launch rows, not remembered. Concrete artifacts outrank agent claims. Missing evidence means no-op or escalate; never invent state.
+
+Each mechanical action has a transition key shaped as `<slug>/<transition>/<evidence-key>`. The evidence key must be stable and derivable, never a random per-attempt id: use the full git SHA for heads/merges, an existing durable report/decision id when one exists, or a SHA-256 digest of the canonical evidence text otherwise. Owner-visible notifications and escalations carry their transition key as the dedupe/idempotency key. Before acting, check the coordination record and stronger external evidence. If the action already happened but the receipt is missing, backfill the receipt. If evidence is ambiguous, do not guess. Actions for the same key must be semantically idempotent; receipts aid recovery but do not create an exactly-once illusion.
+
+### Lifecycle transitions
+
+The key column omits the owning `<slug>/` prefix only for readability; receipts always use the full key.
+
+| Transition key | Trigger evidence | Stateless reconcile action |
+|---|---|---|
+| `verify-spawn/<cook-head>` | Cook terminal report says all phases are complete; the lane branch head still equals that reported completion head; no unresolved `awaiting-owner` gate; the lane is Tier-S; no verifier already exists for the same completion head. | Spawn the verifier per §3 with the verifier pre-grant and record workspace/agent ids. Tier-M lanes omit the independent verifier only under the existing Tier-M rules and still keep the proof-design gate. |
+| `gate-notify/<gate-id>/<gate-evidence-key>` | Durable evidence shows an agent has reached an owner-decision gate, no externally recorded owner decision already satisfies that gate evidence, and no owner-visible notification exists for it. | Mark `awaiting-owner` and emit the owner-visible gate notification with plan, gate id, per-item decisions/recommendations/evidence, and exact decision needed. In manual attended mode direct owner presentation may be the notification; in unattended automation a transcript is insufficient. Do not infer or prompt a default decision. |
+| `gate-relay/<gate-id>/<decision-key>` | The agent is gated and an externally recorded owner decision exists that explicitly binds the current gate evidence. | In relay mode, send the per-item verdicts verbatim under §4 and record the delivery mode. In owner-direct mode, do not relay; observe/record only after the agent records the decision. Silence or cycle timeout means no action. |
+| `verdict-relay/<report-key>` | A verifier terminal verdict and report exist and that report has not been relayed. | Relay the verdict and evidence to the cook. PASS/PASS_WITH_CONCERNS permits proceeding subject to the ship transition; FAIL requires remediation. Preserve/disclose all concerns. If code changes after findings, require delta re-verification before treating the verdict as final. |
+| `ship-authorize/<report-key>` | The row has `--ship`; no unresolved owner gate remains; required PR-review skills are present; the current branch head is the verified/proven head; and the row's ship gate is satisfied — for Tier-S, final verifier verdict PASS or PASS_WITH_CONCERNS bound to the exact completion head; for Tier-M, durable deterministic proof evidence matching the declared proof exists at the exact head. The Tier-M proof-design fast gate remains owner/merge-side under the existing tier rules; the reconciler never invents that judgment or a nonexistent verifier verdict. | Send the exact-branch push/PR/babysit authorization. This may be bundled into the verdict/proof relay message, but record the ship authorization as its own transition. Never send it for commits-only rows. |
+| `lane-complete/<gate-key>` | The row is commits-only; no unresolved owner gate remains; the current branch head is the verified/proven head; and its verification gate is satisfied — Tier-S final verdict PASS/PASS_WITH_CONCERNS bound to the exact completion head, or Tier-M durable deterministic proof evidence matching the declared proof plus externally recorded proof-design approval. Commits-only Tier-M needs that approval here because there is no PR/merge-side fast gate. | Mark `awaiting-owner` with an explicit no-push-authorized state and emit the owner-visible completion notification with branch/worktree, verdict/proof evidence, deviations, and follow-ups. This is not convergence/merge-ready because there is no PR. |
+| `reverify/<fix-key>` | The cook reports remediation after a relayed FAIL/concern. The evidence key is the new head when code/artifacts changed, or the response/report fingerprint when the delta is explanation-only. | Prompt the live/resumable verifier to re-verify the delta plus affected baseline; if it is dead, use the §9 recovery path. Never downgrade the verification tier mid-flight. |
+| `main-moved/<merge-sha>` | A sibling merge lands on `origin/main`; the confirmed matrix declared hotspot/dependency overlap with a still-open lane; and that lane branch does not already contain the merge SHA. | Send the pre-authorized integration assessment notice: origin/main moved; assess conflicts/integration need, preserve plan intent, and report the required path. Do not authorize rebase, history rewrite, or force-push in this transition — those remain explicit owner escalations under §5. Classify delivery under §4 and record the actual `activeTurnBehavior`. |
+| `converged/<pr-head-sha>` | A ship lane has an open/unmerged PR; the babysit loop reports DONE or equivalent terminal evidence; control-plane inspection confirms the exact head has green check-runs **and commit statuses** — never assess the surface through `gh pr checks` alone — or an externally recorded satisfied degraded-CI classification gate whose required independent re-verification is already evidenced, and zero pending substantive feedback. For Tier-M, externally recorded proof-design approval also exists because that is the existing merge-side fast gate. | Mark `ready-for-merge` and emit the owner-visible convergence notification. Include PR URL, exact head SHA, verifier/proof evidence bound to that head, check-run/commit-status or classification evidence, unresolved concerns, and follow-up issue URLs. A session transcript is not a notification for an absent owner. |
+| `merged/<merge-sha>` | The merge/squash commit is independently verified on `origin/main`. | Execute §8 close-out in order: sync durable state, archive only after merge verification, aggregate follow-ups, update the board projection, and perform host-local cleanup where required. |
+
+The Tier-M proof-design fast gate is not a separate lifecycle row: it is owner-decision gate evidence. The confirmed matrix/plan must give it a durable gate id and declared proof reference. `gate-notify/` solicits it, `gate-relay/` or owner-direct durable recording carries the decision, and `converged/` or `lane-complete/` consumes the externally recorded approval. That approval must bind the exact proof report/head evidence; a new head or materially changed proof reopens the gate rather than inheriting stale approval.
+
+### Transition rules
+
+1. Every table row is a mechanical continuation of authority already present in the confirmed matrix, plan, verification evidence, externally recorded owner decisions, or merge state. If the action would change scope, constraints, architecture, product behavior, file ownership, or risk posture, it is not a reconcile transition.
+2. Missing evidence is a no-op; ambiguous evidence is investigation/escalation; invented state is a protocol violation.
+3. Messages are not automatically INFO merely because they are lifecycle messages. Use §4's meaning-based classification. If the recipient is idle at a gate or finished turn, queue/steer may be correct. If the message means “stop or change what you are doing now,” it is REDIRECT and must use interrupt. Record the actual `activeTurnBehavior` in the receipt.
+4. Reconcile actions must be safe to repeat for the same key. Duplicated identical verdict/ship/integration information is undesirable but recoverable; divergent repeated actions are not. Use external evidence and receipts to prevent both omission and divergence.
+5. A stateless orchestrator does not need to simulate continuous attention. It needs only enough evidence to perform the next due transition on each cycle.
+6. Serialize reconcile cycles per plan; independent plans may reconcile in parallel. Two writers performing the same transition for one plan is a control-plane race, not parallelism.
+7. Evaluate the transition set every cycle rather than assuming a one-shot linear state machine. Gates and remediation/re-verification can recur, and several independent rows may become due on the same cycle.
+
+### Permission requests during reconcile
+
+The launch matrix moves permission authority to spawn time; there is no routine mid-flight permission adjudication.
+
+A runtime permission request is a signal, not routine work. It means at least one of: the pre-grant was under-derived, the agent is leaving scope, or the provider/runtime is mediating a command the prompt-contract manifest cannot mechanically represent.
+
+In manual non-bypass mode, because the current spawn surface cannot attach the manifest, the attended coordinator may approve a concrete request only when it is plainly inside the owner-confirmed pre-grant — same workspace, capability, branch, and constraints — and must record the request plus matching capability in the coordination record. This is delegated application of a prior owner decision, not new adjudication, and it is a manual compatibility fallback rather than the automation path. If judgment is required, escalate instead.
+
+In automation non-bypass mode, a stateless orchestrator must not improvise permission judgments. It may act only through a predeclared deterministic mechanism whose input is the exact confirmed pre-grant; this skill does not supply that mechanism. Otherwise it must hold, escalate, or fall back to manual mode. Because no spawn-time manifest exists today, unattended non-bypass operation cannot honestly guarantee zero provider permission prompts.
+
+In bypass mode there is no permission mediation to reconcile. The pre-grant remains audit/prompt scope only. An out-of-scope action is a breach of operator discipline and an escalation/incident signal, not a permission request.
+
 - **Force-operations are escalation alarms, always**: any permission request or agent action involving force-adding gitignored paths (`git add -f`), `--no-verify`, force-push, history rewrite, or deletion outside the agent's own worktree requires explicit owner sign-off with the reason stated — never a routine coordinator approval, regardless of any coordinator-approval policy or launch-matrix grant in force. Force flags exist to override deliberate repo intent; needing one is prima facie evidence of fighting the repository, and the correct response is to surface it, not to facilitate it. (Pilot-811 lesson: force-added gitignored `plans/` artifacts slipped five review layers because every layer treated the `-f` as routine.)
-- **BLOCKED / NEEDS_CONTEXT** → change context, scope, or approach. Never re-send the same prompt (mirrors AGENTS.md orchestration rules).
-- **Deviations are expected**: pre-flight file greps undercount blast radius (same-package callers don't match). Compile-required extra files are legitimate; the report must list them.
-- **Premise failure**: a plan built on wrong assumptions (e.g. items turn out dead) → agent re-scopes minimal + reports; coordinator escalates big premise breaks to the owner (possibly a red-team round 2).
-- **Plan amended mid-flight**: plan files are shared mutable state. If the owner edits `plans/` in the source checkout, sync the changed files INTO the worktree (reverse direction) and prompt the agent to re-read — otherwise it cooks a stale plan.
-- **Fences are soft**: "do not push" in a prompt can be exceeded. The real boundaries are the `--ship` flag, the profile choice, and owner-only merge.
+
+### Interrupts and owner escalation
+
+A judgment redirect is any message or action that changes scope, constraints, approach, architecture, product behavior, risk posture, ownership boundaries, or a plan premise. The coordinator does not autonomously issue judgment redirects; it escalates them to the owner.
+
+Pre-authorized lifecycle continuations are not judgment redirects: verifier-result remediation within the plan, exact-branch ship authorization after a qualifying verdict, matrix-declared hotspot integration-assessment notices, supplying missing plan/context files, host/workspace recovery, and owner-approved gate outcomes. These can still require REDIRECT delivery because of timing, but they do not require a new owner decision; any rebase/history rewrite/force-push recommendation inside the resulting report still does.
+
+For wrong branch, wrong file ownership, destructive risk, security exposure, or secret leakage, a CRITICAL interrupt must be sent immediately when active harm is occurring. That is containment, not adjudication. After containment, the owner decides the redirect.
+
+An escalation payload must include: plan slug, current stage/transition key, concrete evidence links/paths, why the decision is not mechanical, options with a recommendation, the exact owner decision needed, and whether containment has already been applied. In unattended automation the escalation must be emitted through the owner-visible channel required by §1 and the stage becomes `needs-owner`; writing it only into a coordinator transcript is not escalation.
+
+**BLOCKED / NEEDS_CONTEXT** → change context, scope, or approach. Never re-send the same prompt. Mechanical missing context may be supplied once with a materially changed prompt. Scope/approach changes are judgment redirects and escalate.
+
+### In-flight facts
+
+- **Deviations are expected**: pre-flight file greps undercount blast radius; compile-required extra files inside the own-worktree grant are legitimate when reported. They do not expand authority outside the worktree.
+- **Premise failure**: small evidence contradictions may be minimally deviated and reported; large premise breaks are judgment redirects and escalate, possibly for a red-team round 2.
+- **Plan amended mid-flight**: plan files are shared mutable state. If the owner edits `plans/` in the source checkout, sync the changed files into the worktree and prompt the agent to re-read. The owner's edit is already the adjudication; the coordinator only transmits it.
+- **Fences are soft**: prompt instructions, plan prose, `preGrant`, and the logical `--ship` cell do not mechanically prevent a capable agent from acting when enforcement is prompt-contract. The real controls are worktree isolation, actual permission mediation when present, exact branch/PR boundaries, verifier/owner gates, and owner-only merge. Never describe prompt-contract discipline as a sandbox.
 
 ## 6. Ship & merge
 
-- **Roles**: the **cook agent** owns the PR — push, PR body (citing the verifier report), CI babysitting, review feedback, rebases. The **verifier** is flag-only — its job ends at verdict + report file. The **coordinator** gates the ship trigger: it relays the verifier's PASS to the cook agent before any push happens. The **owner** merges — always.
-- Ship levels: `commits-only` (default) → `draft PR` → `PR + babysit to green`. `--ship` authorizes the top level; even then, the cook pushes only after the coordinator relays a PASS/PASS_WITH_CONCERNS verdict.
-- When a plan's PR merges while a sibling's PR is open on a hotspot file: notify the affected cook agent — `send_agent_prompt` "origin/main moved: rebase your branch, resolve conflicts preserving your intent, re-run affected checks." The cook agent owns its own rebase (it has the context).
+- **Roles**: the **cook agent** owns the PR — push, PR body (citing the verifier/proof report), CI babysitting, review feedback, and approved integration mechanics. The **verifier** is flag-only — its job ends at verdict + report file. The **coordinator control plane** gates the ship trigger through the `ship-authorize/<report-key>` reconcile transition before any push happens. The **owner** merges — always. When history rewrite is involved, the cook may execute only an explicitly owner-approved integration; no standing rebase authority exists.
+- Ship levels: `commits-only` (default) → `draft PR` → `PR + babysit to green`. `--ship` authorizes the top level; even then, Tier-S waits for verifier PASS/PASS_WITH_CONCERNS bound to the exact head, while Tier-M waits for its declared deterministic proof at the exact head before push. The Tier-M owner/merge-side proof-design fast gate remains separate.
+- Convergence is operational only when the `converged/<pr-head-sha>` transition has emitted the owner-visible ready-for-merge notification. A cook/loop completion report is evidence input; by itself it is not the notification required by §5.
+- When a plan's PR merges while a sibling's PR is open on a hotspot file: notify the affected cook agent that `origin/main` moved and instruct it to assess conflicts/integration need, preserve plan intent, and report the required integration path. The cook owns integration mechanics with the context, but rebase, history rewrite, and force-push are not pre-authorized; they require explicit owner sign-off under §5 before execution.
 - Reviewer asks for structural change contradicting the plan → escalate to the owner; evidence-backed rebuttals are the agent's job.
 
 ### Classification-based merge gate — degraded CI
@@ -426,7 +487,7 @@ Burden of proof:
 - **Cache-artifact forensics**: coverage or build artifacts restored from remote cache can carry non-portable absolute paths. Check whether the failure is an artifact-contract failure rather than product behavior.
 - **Zero-overlap reasoning**: when a merge refresh brings in files with provably zero intersection with lane files and the first parent is the exact previously verified head, full re-verification is unnecessary; light validation plus merge-cleanliness proof suffices. State this reasoning explicitly in the report.
 
-The trust basis stays strict: verifier PASS or PASS_WITH_CONCERNS backed by local validation evidence is primary. External live checks such as CodeRabbit or advisory AI review still require full disposition — zero unaddressed substantive feedback. The classification gate never relaxes either requirement.
+The trust basis stays strict: Tier-S relies on verifier PASS or PASS_WITH_CONCERNS backed by local validation evidence, while Tier-M relies on its declared deterministic proof plus externally recorded proof-design approval. External live checks such as CodeRabbit or advisory AI review still require full disposition — zero unaddressed substantive feedback. The classification gate never relaxes either requirement.
 
 Before merge-ready, every verifier concern, every confirmed flaky or pre-existing defect, and every residual uncertainty — including "exact failing step unknown" — must exist as a filed GitHub issue with evidence and a suggested direction. The merge-ready report must list exact issue URLs. A "zero concerns filed" claim requires explicit justification.
 
@@ -436,8 +497,8 @@ The merge gate authority — orchestrator or owner — independently re-verifies
 
 1. The cook agent babysits its own PR in-turn via `pr-review-loop`, resolved through the runtime skill catalog; `pr-review-respond` must be available in the same runtime. The coordinator verifies both before authorizing ship. Each round is `sleep` + its snapshot script — evaluate → fix → commit → push → reply until checks are green on the current head and no pending feedback. Default knobs; `--baseline=now` only if the owner wants pre-open feedback ignored.
 2. The loop's standing authorization covers per-round fix+push+reply — no per-comment re-approval. Its escalation list becomes coordinator dispatches: LOCKED findings, product/scope calls, merge conflicts, auth failures, unrelated CI red → loop exits **BLOCKED** with evidence.
-3. On `notifyOnFinish`, read the completion report: **DONE** → `ready-for-merge` → report to owner. **BLOCKED / max-rounds idle** → `needs-owner` or re-dispatch with changed scope — never resend the same "babysit" prompt.
-4. **Sibling merge on a hotspot is still coordinator work** — the loop only watches its own PR's head. Dispatch the rebase notice above via `send_agent_prompt`; it interleaves with the running loop.
+3. On `notifyOnFinish` or the next reconcile cycle, read the completion report. **DONE** plus the control plane's independent convergence evidence is input to `converged/<pr-head-sha>`; the loop finishing must not by itself mark `ready-for-merge` or notify the owner. **BLOCKED / max-rounds idle** → `needs-owner` or re-dispatch with changed scope — never resend the same "babysit" prompt.
+4. **Sibling merge on a hotspot is still coordinator work** — the loop only watches its own PR's head. Dispatch the integration-assessment notice above via `send_agent_prompt`; it interleaves with the running loop.
 5. Commits-only plans skip this stage — no PR, no loop.
 6. The loop already encodes the hard rules: never merge, approve, resolve conversations, or force-push.
 
@@ -449,6 +510,8 @@ The merge gate authority — orchestrator or owner — independently re-verifies
 
 ## 8. Close-out (per plan, in this order)
 
+Close-out is the `merged/<merge-sha>` reconcile transition, and its sub-actions must be receipted in the coordination record.
+
 1. **Verify merge yourself**: `git fetch origin main && git log origin/main --oneline` — find the merge/squash commit. Don't trust agent claims.
 2. **Sync durable state**: archiving the workspace runs the teardown script which rsyncs `plans/` + `docs/superpowers/` back to the source checkout. For an earlier sync, run the project's `sync-plans` script from `paseo.json` (or rsync the plan dir back manually). `plans/` is gitignored — unsynced status updates die in the worktree.
 3. **Archive the workspace** only after merge verification — an archived unmerged worktree forces a `checkout-branch` recovery. **Remote workspaces**: `archive_workspace` has no `serverId` — cleanup runs through a utility agent on the owning host (see Multi-host execution), including merged-branch deletion in the remote checkout.
@@ -457,12 +520,12 @@ The merge gate authority — orchestrator or owner — independently re-verifies
 
 Concurrent teardowns are safe: the sync uses rsync `-u` (mtime) so a stale copy in worktree A can't overwrite worktree B's newer plan files in the source.
 
-## 9. Rejoin / recovery (coordinator session replaced)
+## 9. Rejoin / recovery (coordinator session or orchestrator replacement)
 
-Fleet truth lives outside the coordinator. A new session rebuilds the board:
+Fleet truth lives outside the coordinator. A replacement session or orchestrator rebuilds the board:
 
 1. `paseo workspace ls` → live `cook:` workspaces + worktree paths.
-2. `list_agents` → filter client-side by `labels.fleet == "<program>"` or by workspaceId → agent status.
+2. `list_agents` → filter client-side by `labels.fleet == "<program>"` or by workspaceId → agent status; read the durable coordination record/store for launch rows, owner decisions, and transition receipts.
 3. Per worktree: `git log origin/main..HEAD --oneline` + `git status` → commits, cleanliness.
 4. `gh pr list --state open` → open PRs + check status.
 5. Plan `status:` frontmatter + phase checkboxes → ground truth of progress.
@@ -475,12 +538,12 @@ Fleet truth lives outside the coordinator. A new session rebuilds the board:
 - **A quiet agent is not a stalled agent** — check `get_agent_status`/`get_agent_activity` before intervening.
 - **`prek`/git hooks break in worktrees** (generated scripts can point at deleted paths) → regenerate hooks from the main checkout. If they still cannot run, stop or escalate with evidence; `--no-verify` is allowed only with explicit owner approval for that commit plus manual-suite evidence.
 - **Worktrees lack secrets** (env profiles, seeds envs are gitignored) — external-env work is parked with the owner, period.
-- **Instructions are soft, flags are hard** — don't rely on prompt fences for irreversible actions; use profile choice + `--ship` + owner-only merge.
+- **Instructions are soft, controls are layered** — don't rely on prompt fences for irreversible actions; use worktree isolation, actual permission mediation when present, exact branch/PR boundaries, profile choice, owner-confirmed ship scope, and owner-only merge.
 - **Keep plan-file writes scoped to the plan's own slug** — agents editing other plans' files corrupts the sync-back.
 - **Cost**: parallel max-thinking agents + full monorepo suites are expensive — use the cap, and downgrade profiles for mechanical plans.
 
 ## Fleet board
 
-Maintain and show on every fleet update:
+The fleet board is a projection of external state, never the state of record. Maintain and show it on every fleet update:
 
-`plan | workspace | agent | branch | stage: forge|redteam|preflight|cooking|gated|verifying|pr-open|merged | pending items`
+`plan | workspace | agent | branch | stage: forge|redteam|preflight|cooking|awaiting-owner|needs-owner|verifying|pr-open|ready-for-merge|merged | pending items`
