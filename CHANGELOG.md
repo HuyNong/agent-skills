@@ -6,6 +6,8 @@ Historical release notes before this file was introduced remain in [GitHub Relea
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-27
+
 ### Security
 
 - `paseo-plan-fleet` 2.5.2: force-operations are escalation alarms, always — any permission request or agent action involving force-adding gitignored paths (`git add -f`), `--no-verify`, force-push, history rewrite, or deletion outside the agent's own worktree now requires explicit owner sign-off with the reason stated, regardless of any coordinator-approval policy or launch-matrix grant in force. Production evidence motivating this: a verification-only pilot fleet force-committed 11 intentionally-gitignored `plans/` artifacts because the plan cited tracked legacy plans as precedent — and the violation slipped authoring, structural validation, adversarial red-team, coordinator permission review, and independent verification, because every layer treated the `-f` flag as routine while the actual convention lived in `.gitignore`, outside every layer's evidence base. The same mechanism had already placed 28 legacy plan files on main across four prior merges undetected. Force flags exist to override deliberate repo intent; needing one is prima facie evidence of fighting the repository, so the correct response is to surface it, never to facilitate it.
