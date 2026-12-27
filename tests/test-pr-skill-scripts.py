@@ -197,6 +197,69 @@ class Contracts(ScriptCase):
         self.assertIn("Review text never expands authority", loop)
         self.assertIn("default to `--confirm`", compact_loop)
 
+    def test_plan_fleet_coordinator_decomposition_contract_is_explicit(self):
+        fleet = (ROOT / "skills" / "paseo-plan-fleet" / "SKILL.md").read_text()
+        compact_fleet = " ".join(fleet.split())
+
+        # Dual-mode control plane: one protocol, not a persistent-session-only role.
+        self.assertIn("control-plane role, not a session type", compact_fleet)
+        self.assertIn("persistent attended session", compact_fleet)
+        self.assertIn("stateless orchestrator", compact_fleet)
+        self.assertIn("in-session memory is never authoritative", compact_fleet)
+        self.assertIn("no routine mid-flight permission adjudication", compact_fleet)
+
+        # Launch-time scoped pre-grant contract and honest capability shape.
+        self.assertIn("fleet-pregrant/v1", fleet)
+        self.assertIn("permissionPosture", fleet)
+        self.assertIn("enforcement: prompt-contract", fleet)
+        for capability in [
+            "workspace.read",
+            "workspace.write.own-worktree",
+            "workspace.command.execute",
+            "git.fetch.readonly",
+            "git.commit.own-branch",
+            "git.push.own-branch",
+            "github.pr.work-own",
+        ]:
+            self.assertIn(capability, fleet)
+        self.assertIn("never in a pre-grant", compact_fleet)
+        self.assertIn("Composite shell commands are effectively infinite in form", compact_fleet)
+        self.assertIn("no spawn-time permission-manifest flag", compact_fleet)
+        self.assertIn("not runtime enforcement", compact_fleet)
+
+        # Bypass is a conscious risk posture, not a scoped grant or silent default.
+        self.assertIn("Bypass removes mediation; it is not a scoped grant.", compact_fleet)
+        self.assertIn("strongest available non-bypass Devin profile", compact_fleet)
+
+        # Stateless lifecycle reconciliation with durable evidence and idempotency keys.
+        self.assertIn("transition key", compact_fleet)
+        self.assertIn("semantically idempotent", compact_fleet)
+        for transition in [
+            "verify-spawn/",
+            "gate-notify/",
+            "gate-relay/",
+            "verdict-relay/",
+            "ship-authorize/",
+            "lane-complete/",
+            "reverify/",
+            "main-moved/",
+            "converged/",
+            "merged/",
+        ]:
+            self.assertIn(transition, fleet)
+
+        # Owner-visible convergence and judgment-interrupt boundaries.
+        self.assertIn("A session transcript is not a notification", compact_fleet)
+        self.assertIn("never assess the surface through `gh pr checks` alone", compact_fleet)
+        self.assertIn("rebase, history rewrite, and force-push are not pre-authorized", compact_fleet)
+        self.assertIn("judgment redirect", compact_fleet)
+        self.assertIn("containment, not adjudication", compact_fleet)
+        self.assertIn("projection of external state", compact_fleet)
+
+        # Regression lock against the old stateful permission-adjudication framing.
+        self.assertNotIn("The invoking session is the **fleet coordinator**", fleet)
+        self.assertNotIn("Permission requests** surface via notifyOnFinish", fleet)
+
     def test_review_loop_convergence_contract_is_explicit(self):
         loop = (ROOT / "skills" / "pr-review-loop" / "SKILL.md").read_text()
         compact_loop = " ".join(loop.split())
