@@ -182,6 +182,13 @@ class Contracts(ScriptCase):
         self.assertNotIn("devin-bypass", fleet)
         self.assertIn("owner explicitly approves a hook bypass", fleet)
         self.assertNotIn("run the suite manually and commit `--no-verify`", fleet)
+        # Force-operations escalation rule (pilot-811 regression lock): force flags
+        # override deliberate repo intent, so they are never a routine coordinator
+        # approval regardless of any coordinator-approval policy in force.
+        self.assertIn("Force-operations are escalation alarms", fleet)
+        self.assertIn("force-adding gitignored paths", fleet)
+        self.assertIn("never a routine coordinator approval", fleet)
+        self.assertIn("explicit owner sign-off", fleet)
 
         loop = (ROOT / "skills" / "pr-review-loop" / "SKILL.md").read_text()
         compact_loop = " ".join(loop.split())

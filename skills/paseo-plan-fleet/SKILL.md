@@ -5,7 +5,7 @@ compatibility: Requires the Paseo CLI and daemon with worktree-capable agents.
 license: MIT
 metadata:
   author: HuyNong
-  version: "2.5.1"
+  version: "2.5.2"
 ---
 
 # Plan Fleet
@@ -271,6 +271,7 @@ Do not interrupt everything. Interrupts have real cost because they cut a turn. 
 ## 5. While cooking
 
 - **Permission requests** surface via notifyOnFinish → relay to the owner; don't resolve them yourself.
+- **Force-operations are escalation alarms, always**: any permission request or agent action involving force-adding gitignored paths (`git add -f`), `--no-verify`, force-push, history rewrite, or deletion outside the agent's own worktree requires explicit owner sign-off with the reason stated — never a routine coordinator approval, regardless of any coordinator-approval policy or launch-matrix grant in force. Force flags exist to override deliberate repo intent; needing one is prima facie evidence of fighting the repository, and the correct response is to surface it, not to facilitate it. (Pilot-811 lesson: force-added gitignored `plans/` artifacts slipped five review layers because every layer treated the `-f` as routine.)
 - **BLOCKED / NEEDS_CONTEXT** → change context, scope, or approach. Never re-send the same prompt (mirrors AGENTS.md orchestration rules).
 - **Deviations are expected**: pre-flight file greps undercount blast radius (same-package callers don't match). Compile-required extra files are legitimate; the report must list them.
 - **Premise failure**: a plan built on wrong assumptions (e.g. items turn out dead) → agent re-scopes minimal + reports; coordinator escalates big premise breaks to the owner (possibly a red-team round 2).
