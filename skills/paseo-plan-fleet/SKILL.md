@@ -10,12 +10,14 @@ metadata:
 
 # Plan Fleet
 
-The invoking session is the **fleet coordinator**. Two stages, one seamless run:
+The **fleet coordinator** is a control-plane role, not a session type. It may be executed by a persistent attended session (**manual mode**) or by a stateless orchestrator running periodic reconcile cycles (**automation mode**). Both modes execute the same reconcile transitions against external state; in-session memory is never authoritative. Manual mode is the fallback when no orchestrator exists, not a second protocol. Two stages, one seamless run:
 
 - **Forge** (optional front stage, in-session subagents, no worktrees): intent → brainstorm → decompose → author → validate → red-team → adjudicated plans on disk.
 - **Fleet** (worktrees): preflight → launch matrix → cook → gates → verify → ship → owner merges → close-out.
 
 Unit of work: **1 plan = 1 worktree = 1 branch = 1 cook agent = 1 verifier = at most 1 PR.**
+
+Coordinator work decomposes into exactly three classes: launch-scoped permission authority, mechanical lifecycle reconciliation, and owner-escalated judgment interrupts. The rest of this skill uses those meanings precisely: there is no routine mid-flight permission adjudication; mechanical lifecycle events are reconciled; judgment redirects escalate. The optional forge front stage remains an in-session planning capability; dual-mode control-plane execution begins once durable plans exist and enter preflight/launch, so automation mode is not required to replicate `run_subagent` forge behavior.
 
 Do NOT use for: a single small plan with no gates (cook in-session or `ak:vibe`); headless multi-runtime jobs (`ak:orchestrate`); authoring one standalone plan with no execution intent (`ak:plan` alone).
 
@@ -30,7 +32,7 @@ Entry modes:
 
 Knobs (fleet stage):
 - **`--ship`** per plan — unlock push + PR + babysit. **Default: commits-only.** Without it the agent must not push.
-- **`--gate relay`** — coordinator collects and relays owner decisions. **Default: owner-direct** (owner chats with the agent inside its workspace; coordinator only tracks reports).
+- **`--gate relay`** — the coordinator control plane relays externally recorded owner decisions to gated agents. In manual mode the owner may answer in-session, but the decision is transcribed into durable state before relay; in automation mode the orchestrator consumes its declared owner-decision input. Silence is never a decision. **Default: owner-direct** (owner chats with the agent inside its workspace; coordinator only tracks reports).
 - **`--profile <name-or-provider/model>`** per plan — the cook runtime: a named profile (preferred — it carries tuned `settings`) or a bare `provider/model` such as `devin/swe-2-high`, `claude/opus`, `codex/gpt-5.4` (materialize via `inspect_provider`, never guess IDs). **Default: the strongest available non-bypass Devin profile.** Permission-bypass or relaxed-permission profiles require explicit owner selection for that plan and must be disclosed in the dispatch report; never choose them merely because they are strongest or available. Risky/irreversible plans → supervised.
 - **Fleet slug** (optional) — short program name used for agent labels and the status board.
 - **`--verify-profile <name-or-provider/model>`** (optional) — same forms for the verifier. **Default: Devin** (same as cook). Choose a different-family profile deliberately when you want adversarial distance — it's a trade-off, not the default.
@@ -98,6 +100,15 @@ Refuse to spawn until all hold:
 2. Read `paseo.json` at the repo root. Extract `scripts` (checks, sync-plans), `worktree.setup`/`teardown`, and `metadataGeneration` conventions — they parameterize everything below. If absent, ask the owner for the equivalents (check command, sync command, branch/commit/PR conventions).
 3. Read each plan's `## Red Team Review` (if present) and extract the 2–4 most critical corrections — they go verbatim into the cook prompt.
 4. Build the fleet status board and present launch order to the owner.
+5. Establish the control-plane notification path before launch. In manual mode an attended session may notify the owner directly while the owner is present. In unattended automation mode there must be an owner-visible external channel for `awaiting-owner`, `needs-owner`, and `ready-for-merge` notifications; if none exists, hold the fleet or fall back to manual mode. A session transcript is not a notification for an absent owner.
+
+### Fleet coordination record
+
+For each launched plan, maintain a durable coordination record. The default manual-mode location is `plans/<slug>/reports/fleet-coordination.md` in the source checkout, created when the launch matrix is confirmed. It is operational fleet state, not a product artifact.
+
+The record has three minimum sections: `Launch row` (canonical confirmed matrix text; its SHA-256 matrix fingerprint; owner confirmation source/time; plan, branch, cook/verifier profile/provider/model/settings/spawn-mode summaries, role permission postures, ship/gate/tier choices, merge-order/hotspot notes; and active executor mode/identity), `Transition receipts` (append-only, keyed by transition key, with evidence/action/delivery/result/time), and `Owner decisions and escalations`. An automation orchestrator may use its own durable store instead of this file only when the same fields are durable, inspectable, and attributable to the owning plan. In-session memory and chat history never qualify.
+
+The record is a receipt and audit log, not a replacement for stronger external truth. If it conflicts with git, forge, Paseo, or plan-file evidence, investigate and reconcile the conflict rather than overwriting reality. Do not run manual and automation executors actively against the same plan at the same time: handoff means the old executor stops acting before the new executor starts. This is a protocol rule, not a claim that the markdown file implements distributed locking.
 
 ## 2. Preflight scan (once per program)
 
@@ -235,18 +246,19 @@ The controller assigns the tier at lane dispatch and records the criteria evalua
 
 ## 4. Gate protocol
 
-Default **owner-direct**: the owner opens the workspace in the Paseo UI and decides with the agent directly. The agent must still report the sign-off list + dispositions to the coordinator (notifyOnFinish carries it).
+Default **owner-direct**: the owner opens the workspace in the Paseo UI and decides with the agent directly. The agent must still report the sign-off list + dispositions to the coordinator control plane (notifyOnFinish carries it). The coordinator records stage/evidence but does not relay a decision it cannot see.
 
-**Relay mode** (`--gate relay` or when the owner asks): coordinator presents the sign-off list, collects verdicts, sends via `send_agent_prompt { agentId, prompt, notifyOnFinish: true }`.
+**Relay mode** (`--gate relay` or when the owner asks): the coordinator control plane relays owner decisions only after they exist outside coordinator memory. A relayable decision record contains the plan slug, gate identifier, gate evidence key it decides, item identifiers, per-item verdicts, owner source, and decision time. In manual mode the owner's in-session answer may be transcribed into the coordination record as that durable source. In automation mode the orchestrator consumes its declared owner-decision input; this skill does not define that machinery. Send the verdicts via `send_agent_prompt { agentId, prompt, notifyOnFinish: true }`, preserving per-item wording verbatim.
 
 Rules for both modes:
 
 - Gates are **recurring** — a plan may gate phase-03 and phase-05; treat each as a checkpoint, not a one-shot.
 - Verdicts can be **mixed** — approve items 1–8, amend 9, reject 10. Relay per-item verdicts verbatim.
 - Dispositions + owner decisions must be **written into the plan/phase files** — durable state, not chat history.
-- Batch review: when several plans are gated, coordinator may present a consolidated pending-gates board for one review session.
+- Batch review: when several plans are gated, the coordinator control plane may present a consolidated pending-gates board for one review session.
+- Relaying a gate decision is normally INFO when the agent is stopped or idle at its gate. If the decision changes active work, classify it REDIRECT or CRITICAL under the message-passing protocol before sending; never let the word “gate” excuse the wrong delivery mode.
 - Hard adversarial items may optionally route to `paseo-committee` for a recommendation before the owner decides — only when the owner asks.
-- No timeout action on a waiting gate — the agent idles safely; the board shows `awaiting-owner`.
+- No timeout action on a waiting gate — the agent idles safely; the board shows `awaiting-owner`. Silence, absence of a decision record, or an orchestrator cycle boundary is never consent.
 
 ### Message-passing classification protocol
 
